@@ -225,6 +225,8 @@ private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject
     var error by remember { mutableStateOf("") }
     var showCreate by remember { mutableStateOf(false) }
     var showStories by remember { mutableStateOf(false) }
+    var viewingStory by remember { mutableStateOf<JSONObject?>(null) }
+    var storyBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var title by remember { mutableStateOf("") }
     var about by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
@@ -332,10 +334,14 @@ private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject
                             }
                             TextButton(onClick = {
                                 scope.launch {
-                                    try { withContext(Dispatchers.IO) { BruliApi.viewStory(session, story.optLong("id")) } }
-                                    catch (_: Exception) {}
+                                    try {
+                                        withContext(Dispatchers.IO) { BruliApi.viewStory(session, story.optLong("id")) }
+                                        val bytes = withContext(Dispatchers.IO) { BruliApi.downloadFile(session, story.optLong("file_id")) }
+                                        storyBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                        viewingStory = story
+                                    } catch (e: Exception) { error = e.message ?: "Не удалось открыть историю" }
                                 }
-                            }) { Text("Просмотрено", color = Accent) }
+                            }) { Text("Открыть", color = Accent) }
                             if (story.optLong("user_id") == session.internalId) TextButton(onClick = {
                                 scope.launch {
                                     try { withContext(Dispatchers.IO) { BruliApi.deleteStory(session, story.optLong("id")) }; reload++ }
@@ -347,6 +353,19 @@ private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject
                 }
             },
             confirmButton = { TextButton(onClick = { showStories = false }) { Text("Закрыть") } }
+        )
+    }
+    if (viewingStory != null) {
+        AlertDialog(
+            onDismissRequest = { viewingStory = null; storyBitmap = null },
+            title = { Text(viewingStory?.optJSONObject("users")?.optString("name") ?: "История") },
+            text = {
+                Column {
+                    if (storyBitmap != null) Image(storyBitmap!!, contentDescription = "История", modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp), contentScale = ContentScale.Fit)
+                    Text(viewingStory?.optString("caption").orEmpty(), color = Dim)
+                }
+            },
+            confirmButton = { TextButton(onClick = { viewingStory = null; storyBitmap = null }) { Text("Закрыть") } }
         )
     }
 }
