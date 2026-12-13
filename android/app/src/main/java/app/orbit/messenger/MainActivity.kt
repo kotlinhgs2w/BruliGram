@@ -216,20 +216,45 @@ private fun MainShell(
 @Composable
 private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject) -> Unit) {
     var chats by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var stories by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var showCreate by remember { mutableStateOf(false) }
+    var showStories by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf("") }
     var about by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var type by remember { mutableStateOf("group") }
     var reload by remember { mutableIntStateOf(0) }
     var creating by remember { mutableStateOf(false) }
+    var uploadingStory by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val storyPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            uploadingStory = true
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw java.io.IOException("Не удалось прочитать изображение")
+                }
+                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                require(mime.startsWith("image/")) { "Для истории выбери изображение" }
+                val fileId = withContext(Dispatchers.IO) { BruliApi.uploadFile(session, bytes, "story-${System.currentTimeMillis()}", mime) }
+                withContext(Dispatchers.IO) { BruliApi.addStory(session, fileId, "") }
+                reload++
+                error = "История опубликована"
+            } catch (e: Exception) { error = e.message ?: "Не удалось опубликовать историю" }
+            finally { uploadingStory = false }
+        }
+    }
     LaunchedEffect(session.userId, refresh, reload) {
         while (true) {
-            try { chats = withContext(Dispatchers.IO) { BruliApi.chats(session) }; error = "" }
-            catch (e: Exception) { error = e.message ?: "Ошибка загрузки" }
+            try {
+                chats = withContext(Dispatchers.IO) { BruliApi.chats(session) }
+                stories = withContext(Dispatchers.IO) { BruliApi.stories(session) }
+                if (error == "История опубликована") error = ""
+            } catch (e: Exception) { error = e.message ?: "Ошибка загрузки" }
             finally { loading = false }
             delay(7000)
         }
@@ -240,12 +265,14 @@ private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject
                 Text("Сообщения", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                 Text("Личные чаты, группы и каналы", color = Dim, fontSize = 13.sp)
             }
+            TextButton(onClick = { showStories = true }) { Text("Истории ${stories.size}", color = Accent) }
+            TextButton(enabled = !uploadingStory, onClick = { storyPicker.launch("image/*") }) { Text(if (uploadingStory) "…" else "＋", color = Accent) }
             Button(onClick = { showCreate = true }, colors = ButtonDefaults.buttonColors(containerColor = Accent)) { Text("＋") }
         }
         Spacer(Modifier.height(12.dp))
         when {
             loading -> CircularProgressIndicator(color = Accent)
-            error.isNotBlank() -> Text(error, color = Color(0xFFFF7185))
+            error.isNotBlank() && chats.isEmpty() -> Text(error, color = Color(0xFFFF7185))
             chats.isEmpty() -> EmptyState("Пока нет чатов", "Найди пользователя через поиск или создай группу/канал.")
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(chats) { chat ->
@@ -283,6 +310,39 @@ private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject
                 }) { Text("Создать") }
             },
             dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Отмена") } }
+        )
+    }
+    if (showStories) {
+        AlertDialog(
+            onDismissRequest = { showStories = false },
+            title = { Text("Истории за 24 часа") },
+            text = {
+                if (stories.isEmpty()) Text("Пока нет историй", color = Dim)
+                else LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(stories) { story ->
+                        val author = story.optJSONObject("users")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(author?.optString("name") ?: "Пользователь", color = Ink, fontWeight = FontWeight.SemiBold)
+                                Text(story.optString("caption").ifBlank { story.optJSONObject("files")?.optString("name") ?: "Фотоистория" }, color = Dim, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try { withContext(Dispatchers.IO) { BruliApi.viewStory(session, story.optLong("id")) } }
+                                    catch (_: Exception) {}
+                                }
+                            }) { Text("Просмотрено", color = Accent) }
+                            if (story.optLong("user_id") == session.internalId) TextButton(onClick = {
+                                scope.launch {
+                                    try { withContext(Dispatchers.IO) { BruliApi.deleteStory(session, story.optLong("id")) }; reload++ }
+                                    catch (e: Exception) { error = e.message ?: "Не удалось удалить историю" }
+                                }
+                            }) { Text("×", color = Color(0xFFFF7185)) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showStories = false }) { Text("Закрыть") } }
         )
     }
 }
