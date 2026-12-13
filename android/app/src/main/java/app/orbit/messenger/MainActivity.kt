@@ -167,7 +167,7 @@ private fun BgField(value: String, onChange: (String) -> Unit, label: String, se
 }
 
 private enum class MainTab(val label: String, val symbol: String) {
-    CHATS("Чаты", "◉"), SEARCH("Поиск", "⌕"), NFT("NFT", "◇"), PROFILE("Профиль", "○"), ADMIN("Админ", "⚙")
+    CHATS("Чаты", "◉"), SEARCH("Поиск", "⌕"), NFT("NFT", "◇"), NAMES("Имена", "@"), PROFILE("Профиль", "○"), ADMIN("Админ", "⚙")
 }
 
 @Composable
@@ -197,6 +197,7 @@ private fun MainShell(
                 tab == MainTab.CHATS -> ChatListScreen(session, refresh) { selectedChat = it }
                 tab == MainTab.SEARCH -> SearchScreen(session) { selectedChat = it }
                 tab == MainTab.NFT -> NftScreen(session, refresh)
+                tab == MainTab.NAMES -> NamesScreen(session)
                 tab == MainTab.PROFILE -> ProfileScreen(session, profile, onProfile, onLogout)
                 tab == MainTab.ADMIN -> AdminScreen(session)
             }
@@ -779,6 +780,124 @@ private fun NftScreen(session: BgSession, refresh: Int) {
                 }) { Text("Сохранить") }
             },
             dismissButton = { TextButton(onClick = { sellGift = null }) { Text("Отмена") } }
+        )
+    }
+}
+
+@Composable
+private fun NamesScreen(session: BgSession) {
+    var mode by remember { mutableStateOf("Маркет") }
+    var entries by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var error by remember { mutableStateOf("") }
+    var reload by remember { mutableIntStateOf(0) }
+    var mintDialog by remember { mutableStateOf(false) }
+    var mintValue by remember { mutableStateOf("") }
+    var saleEntry by remember { mutableStateOf<JSONObject?>(null) }
+    var salePrice by remember { mutableStateOf("") }
+    var bidEntry by remember { mutableStateOf<JSONObject?>(null) }
+    var bidAmount by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(mode, reload) {
+        try {
+            entries = withContext(Dispatchers.IO) {
+                if (mode == "Маркет") BruliApi.nameMarket(session) else BruliApi.myNames(session)
+            }
+            error = ""
+        } catch (e: Exception) { error = e.message ?: "Не удалось загрузить username" }
+    }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Username-маркет", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Покупай, выпускай и продавай уникальные имена", color = Dim, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = mode == "Маркет", onClick = { mode = "Маркет" }, label = { Text("Маркет") })
+            Spacer(Modifier.width(6.dp))
+            FilterChip(selected = mode == "Мои", onClick = { mode = "Мои" }, label = { Text("Мои username") })
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { mintDialog = true }) { Text("＋ Выпустить", color = Accent) }
+        }
+        if (error.isNotBlank()) Text(error, color = Color(0xFFFF7185))
+        if (entries.isEmpty() && error.isBlank()) EmptyState("Пока пусто", "Здесь появятся доступные username.")
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(entries) { entry ->
+                Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(12.dp)) {
+                    Text("@${entry.optString("value")}", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(if (entry.optString("type") == "username") "Уникальный username" else entry.optString("type"), color = Dim, fontSize = 11.sp)
+                    if (mode == "Маркет") {
+                        if (!entry.isNull("auction_end")) {
+                            Text("Аукцион · текущая ставка ${entry.optLong("top_bid", entry.optLong("price"))} Брюли", color = Color(0xFFFFD36E))
+                            TextButton(onClick = { bidEntry = entry; bidAmount = (entry.optLong("top_bid", entry.optLong("price")) + maxOf(1, entry.optLong("top_bid") / 20)).toString() }) { Text("Сделать ставку", color = Accent) }
+                        } else {
+                            Text("Цена: ${entry.optLong("price")} Брюли", color = Color(0xFFFFD36E))
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try { withContext(Dispatchers.IO) { BruliApi.buyName(session, entry.optLong("id"), entry.optLong("price")) }; reload++; error = "Username куплен" }
+                                    catch (e: Exception) { error = e.message ?: "Не удалось купить" }
+                                }
+                            }) { Text("Купить", color = Accent) }
+                        }
+                    } else {
+                        Text(if (entry.optBoolean("active")) "Активен" else "Не активирован", color = Dim, fontSize = 12.sp)
+                        Row {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try { withContext(Dispatchers.IO) { BruliApi.toggleName(session, entry.optLong("id"), !entry.optBoolean("active")) }; reload++ }
+                                    catch (e: Exception) { error = e.message ?: "Не удалось изменить" }
+                                }
+                            }) { Text(if (entry.optBoolean("active")) "Деактивировать" else "Активировать", color = Accent) }
+                            TextButton(onClick = { saleEntry = entry; salePrice = entry.optLong("price").takeIf { it > 0 }?.toString().orEmpty() }) { Text(if (entry.optLong("price") > 0) "Цена / снять" else "Выставить", color = Accent) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (mintDialog) {
+        AlertDialog(
+            onDismissRequest = { mintDialog = false },
+            title = { Text("Выпустить username") },
+            text = { Column { OutlinedTextField(value = mintValue, onValueChange = { mintValue = it.lowercase().removePrefix("@").filter { ch -> ch.isLetterOrDigit() || ch == '_' }.take(32) }, label = { Text("username") }); Text("Стоимость выпуска — 1000 Брюли", color = Dim, fontSize = 12.sp) } },
+            confirmButton = {
+                TextButton(enabled = mintValue.length >= 5, onClick = {
+                    scope.launch {
+                        try { withContext(Dispatchers.IO) { BruliApi.mintName(session, mintValue) }; mintDialog = false; mintValue = ""; mode = "Мои"; reload++ }
+                        catch (e: Exception) { error = e.message ?: "Username недоступен" }
+                    }
+                }) { Text("Выпустить") }
+            },
+            dismissButton = { TextButton(onClick = { mintDialog = false }) { Text("Отмена") } }
+        )
+    }
+    if (saleEntry != null) {
+        AlertDialog(
+            onDismissRequest = { saleEntry = null },
+            title = { Text("Продажа @${saleEntry?.optString("value")}") },
+            text = { OutlinedTextField(value = salePrice, onValueChange = { salePrice = it.filter(Char::isDigit).take(10) }, label = { Text("Цена в Брюли (пусто — снять с продажи)") }) },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        try { withContext(Dispatchers.IO) { BruliApi.setNameSale(session, saleEntry!!.optLong("id"), salePrice.toLongOrNull()) }; saleEntry = null; reload++ }
+                        catch (e: Exception) { error = e.message ?: "Не удалось изменить цену" }
+                    }
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { saleEntry = null }) { Text("Отмена") } }
+        )
+    }
+    if (bidEntry != null) {
+        AlertDialog(
+            onDismissRequest = { bidEntry = null },
+            title = { Text("Ставка за @${bidEntry?.optString("value")}") },
+            text = { OutlinedTextField(value = bidAmount, onValueChange = { bidAmount = it.filter(Char::isDigit).take(10) }, label = { Text("Сумма в Брюли") }) },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        try { withContext(Dispatchers.IO) { BruliApi.bidName(session, bidEntry!!.optLong("id"), bidAmount.toLong()) }; bidEntry = null; reload++ }
+                        catch (e: Exception) { error = e.message ?: "Ставка не принята" }
+                    }
+                }) { Text("Поставить") }
+            },
+            dismissButton = { TextButton(onClick = { bidEntry = null }) { Text("Отмена") } }
         )
     }
 }
