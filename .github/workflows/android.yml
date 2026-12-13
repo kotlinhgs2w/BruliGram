@@ -49,7 +49,7 @@ jobs:
         run: python -m py_compile server.py db_postgres.py scripts/migrate_sqlite_to_postgres.py scripts/migrate_media_to_supabase.py
       - name: Apply PostgreSQL runtime schema
         run: |
-          python -c "import os, psycopg; c=psycopg.connect(os.environ['TEST_POSTGRES_URL']); c.execute(open('supabase/migrations/20261213000100_bruligram_runtime.sql', encoding='utf-8').read()); c.commit(); c.close()"
+          python -c "import os, psycopg; c=psycopg.connect(os.environ['TEST_POSTGRES_URL']); c.execute('CREATE SCHEMA auth'); c.execute('CREATE TABLE auth.users (id uuid primary key)'); c.execute(open('supabase/migrations/20261213000100_bruligram_runtime.sql', encoding='utf-8').read()); c.commit(); c.close()"
       - name: Run backend tests
         run: python -m unittest discover -s tests -v
       - name: Check frontend JavaScript syntax
