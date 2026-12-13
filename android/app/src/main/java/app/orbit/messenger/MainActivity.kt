@@ -25,6 +25,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -226,10 +227,12 @@ private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject
     var creating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(session.userId, refresh, reload) {
-        loading = true
-        try { chats = withContext(Dispatchers.IO) { BruliApi.chats(session) }; error = "" }
-        catch (e: Exception) { error = e.message ?: "Ошибка загрузки" }
-        finally { loading = false }
+        while (true) {
+            try { chats = withContext(Dispatchers.IO) { BruliApi.chats(session) }; error = "" }
+            catch (e: Exception) { error = e.message ?: "Ошибка загрузки" }
+            finally { loading = false }
+            delay(7000)
+        }
     }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -333,8 +336,11 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
         messages = withContext(Dispatchers.IO) { BruliApi.messages(session, chatId) }
     }
     LaunchedEffect(chatId) {
-        try { reload(); error = "" } catch (e: Exception) { error = e.message ?: "Ошибка" }
-        loading = false
+        while (true) {
+            try { reload(); error = "" } catch (e: Exception) { error = e.message ?: "Ошибка" }
+            loading = false
+            delay(2500)
+        }
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
