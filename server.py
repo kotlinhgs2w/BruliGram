@@ -189,27 +189,43 @@ class App:
     def __init__(self, data_dir):
         self.data = Path(data_dir)
         (self.data / "files").mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.data / "orbit.db", check_same_thread=False)
-        self.db.row_factory = sqlite3.Row
-        # SQLite's own LIKE and lower() ignore case for ASCII only
-        self.db.create_function("fold", 1, lambda s: s.casefold() if s else "", deterministic=True)
-        self.db.executescript(SCHEMA)
-        user_columns = {r["name"] for r in self.db.execute("PRAGMA table_info(users)")}
-        if "verified" not in user_columns:
-            self.db.execute("ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0")
-        if "email" not in user_columns:
-            self.db.execute("ALTER TABLE users ADD COLUMN email TEXT")
-        if "supabase_uid" not in user_columns:
-            self.db.execute("ALTER TABLE users ADD COLUMN supabase_uid TEXT")
-        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(email) WHERE email IS NOT NULL")
-        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_supabase_uid_unique ON users(supabase_uid) WHERE supabase_uid IS NOT NULL")
+        self.database_url = os.environ.get("SUPABASE_DB_URL", "").strip()
+        self.postgres_enabled = bool(self.database_url)
+        if self.postgres_enabled:
+            try:
+                import psycopg
+                from db_postgres import PostgresConnection, hybrid_row
+            except ImportError as exc:
+                raise RuntimeError("SUPABASE_DB_URL задан, но psycopg не установлен. Установите requirements.txt") from exc
+            connection = psycopg.connect(self.database_url, row_factory=hybrid_row)
+            self.db = PostgresConnection(connection)
+            ready = self.db.execute("SELECT to_regclass('public.users') AS table_name").fetchone()
+            if not ready or not ready["table_name"]:
+                connection.close()
+                raise RuntimeError("В Supabase нет таблиц BruliGram. Сначала примените supabase/migrations/20261213000100_bruligram_runtime.sql")
+        else:
+            self.db = sqlite3.connect(self.data / "orbit.db", check_same_thread=False)
+            self.db.row_factory = sqlite3.Row
+            # SQLite's own LIKE and lower() ignore case for ASCII only
+            self.db.create_function("fold", 1, lambda s: s.casefold() if s else "", deterministic=True)
+            self.db.executescript(SCHEMA)
+            user_columns = {r["name"] for r in self.db.execute("PRAGMA table_info(users)")}
+            if "verified" not in user_columns:
+                self.db.execute("ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0")
+            if "email" not in user_columns:
+                self.db.execute("ALTER TABLE users ADD COLUMN email TEXT")
+            if "supabase_uid" not in user_columns:
+                self.db.execute("ALTER TABLE users ADD COLUMN supabase_uid TEXT")
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(email) WHERE email IS NOT NULL")
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_supabase_uid_unique ON users(supabase_uid) WHERE supabase_uid IS NOT NULL")
         self.supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
         self.supabase_anon_key = (os.environ.get("SUPABASE_PUBLISHABLE_KEY", "") or
                                   os.environ.get("SUPABASE_ANON_KEY", ""))
         self.supabase_auth_enabled = bool(self.supabase_url and self.supabase_anon_key)
-        gift_columns = {r["name"] for r in self.db.execute("PRAGMA table_info(gifts)")}
-        if "rarity" not in gift_columns:
-            self.db.execute("ALTER TABLE gifts ADD COLUMN rarity TEXT NOT NULL DEFAULT 'Common'")
+        if not self.postgres_enabled:
+            gift_columns = {r["name"] for r in self.db.execute("PRAGMA table_info(gifts)")}
+            if "rarity" not in gift_columns:
+                self.db.execute("ALTER TABLE gifts ADD COLUMN rarity TEXT NOT NULL DEFAULT 'Common'")
         self.lock = threading.RLock()
         self.streams = {}  # user_id -> set of queues
         self.rate_hits = {}
