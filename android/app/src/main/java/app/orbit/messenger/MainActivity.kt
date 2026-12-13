@@ -912,6 +912,12 @@ private fun NftScreen(session: BgSession, refresh: Int) {
                                             catch (e: Exception) { error = e.message ?: "Не удалось улучшить подарок" }
                                         }
                                     }) { Text("Улучшить", color = Color(0xFFFFD36E)) }
+                                    if (gift.optLong("serial") == 0L && gift.optLong("sender") > 0) TextButton(onClick = {
+                                        scope.launch {
+                                            try { withContext(Dispatchers.IO) { BruliApi.convertGift(session, gift.optLong("id")) }; reload++; error = "Подарок обменян на Брюли" }
+                                            catch (e: Exception) { error = e.message ?: "Не удалось обменять подарок" }
+                                        }
+                                    }) { Text("Обменять", color = Color(0xFFFFA86B)) }
                                 }
                             }
                         }
