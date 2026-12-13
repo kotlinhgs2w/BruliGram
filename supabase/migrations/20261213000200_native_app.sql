@@ -810,3 +810,26 @@ create policy bruli_votes_update on public.votes for update to authenticated
 using (user_id=public.current_bruli_user_id()) with check (user_id=public.current_bruli_user_id());
 create policy bruli_votes_delete on public.votes for delete to authenticated
 using (user_id=public.current_bruli_user_id());
+
+-- Story media is readable by signed-in users while the story is active.
+drop policy if exists bruli_files_read on public.files;
+create policy bruli_files_read on public.files for select to authenticated
+using (owner=public.current_bruli_user_id() or exists(
+  select 1 from public.messages m where m.file_id=id and public.is_chat_member(m.chat_id)
+) or exists(
+  select 1 from public.stories s where s.file_id=id and s.created>extract(epoch from now())::bigint-86400
+));
+
+drop policy if exists bruli_storage_read on storage.objects;
+create policy bruli_storage_read on storage.objects for select to authenticated
+using (bucket_id='bruligram-media' and (
+  (storage.foldername(name))[1]=public.current_bruli_user_id()::text
+  or exists(
+    select 1 from public.files f join public.messages m on m.file_id=f.id
+    where f.path=name and public.is_chat_member(m.chat_id)
+  )
+  or exists(
+    select 1 from public.files f join public.stories s on s.file_id=f.id
+    where f.path=name and s.created>extract(epoch from now())::bigint-86400
+  )
+));
