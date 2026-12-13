@@ -53,7 +53,19 @@ declare
   v_user_id bigint;
 begin
   v_login := lower(coalesce(new.raw_user_meta_data ->> 'login', split_part(coalesce(new.email,''), '@', 1)));
-  if v_login !~ '^[a-z][a-z0-9_]{2,31}  v_name := left(coalesce(nullif(new.raw_user_meta_data ->> 'name',''), v_login), 64);
+  if v_login !~ '^[a-z][a-z0-9_]{2,31}$' then
+    if tg_op='INSERT' and new.raw_user_meta_data ? 'login' then
+      raise exception 'Username должен начинаться с латинской буквы и содержать 3–32 символа';
+    end if;
+    v_login := 'user_' || substr(replace(new.id::text, '-', ''), 1, 12);
+  end if;
+  if exists (select 1 from public.users where login = v_login and supabase_uid is distinct from new.id) then
+    if tg_op='INSERT' and new.raw_user_meta_data ? 'login' then
+      raise exception 'Этот username уже занят';
+    end if;
+    v_login := left(v_login, 22) || '_' || substr(replace(new.id::text, '-', ''), 1, 8);
+  end if;
+  v_name := left(coalesce(nullif(new.raw_user_meta_data ->> 'name',''), v_login), 64);
   insert into public.users(login, name, email, supabase_uid, stars, created, last_seen)
   values(v_login, v_name, new.email, new.id, 5000, extract(epoch from now())::bigint, extract(epoch from now())::bigint)
   on conflict (supabase_uid) do update set email = excluded.email
