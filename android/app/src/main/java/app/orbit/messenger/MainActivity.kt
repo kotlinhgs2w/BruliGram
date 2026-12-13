@@ -413,6 +413,7 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     val context = LocalContext.current
     val chatId = chat.optLong("id")
     var photoBitmaps by remember { mutableStateOf<Map<Long, androidx.compose.ui.graphics.ImageBitmap>>(emptyMap()) }
+    var giftCards by remember { mutableStateOf<Map<Long, JSONObject>>(emptyMap()) }
     var lastReadId by remember { mutableLongStateOf(0L) }
     suspend fun reload() {
         messages = withContext(Dispatchers.IO) { BruliApi.messages(session, chatId) }
@@ -423,6 +424,15 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
         }
     }
     LaunchedEffect(messages) {
+        messages.filter { it.optString("kind") == "gift" }.forEach { msg ->
+            try {
+                val giftId = JSONObject(msg.optString("extra", "{}")).optLong("gift_id")
+                if (giftId > 0 && !giftCards.containsKey(giftId)) {
+                    val gift = withContext(Dispatchers.IO) { BruliApi.giftById(session, giftId) }
+                    if (gift != null) giftCards = giftCards + (giftId to gift)
+                }
+            } catch (_: Exception) {}
+        }
         messages.forEach { msg ->
             val file = msg.optJSONObject("files")
             if (msg.optString("kind") == "photo" && msg.optLong("file_id") > 0 && !photoBitmaps.containsKey(msg.optLong("id"))) {
@@ -487,6 +497,14 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                             }
                         }
                         if (msg.optString("text").isNotBlank()) Text(msg.optString("text"), color = Ink)
+                        if (msg.optString("kind") == "gift") {
+                            val giftId = try { JSONObject(msg.optString("extra", "{}")).optLong("gift_id") } catch (_: Exception) { 0L }
+                            val gift = giftCards[giftId]
+                            if (gift != null) {
+                                GiftArtwork(gift, Modifier.size(142.dp))
+                                Text("Подарок · ${gift.optString("kind")}", color = Color(0xFFFFD36E), fontSize = 11.sp)
+                            } else Text("🎁 Подарок", color = Color(0xFFFFD36E))
+                        }
                         if (msg.optString("kind") == "sticker") {
                             val stickerId = try { JSONObject(msg.optString("extra", "{}")).optInt("sticker", 0) } catch (_: Exception) { 0 }
                             StickerArtwork(stickerId, Modifier.size(132.dp))
