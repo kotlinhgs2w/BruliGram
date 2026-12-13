@@ -223,6 +223,8 @@ class App:
                                   os.environ.get("SUPABASE_ANON_KEY", ""))
         self.supabase_auth_enabled = bool(self.supabase_url and self.supabase_anon_key)
         self.supabase_service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+        if self.postgres_enabled and not self.supabase_auth_enabled:
+            raise RuntimeError("Для PostgreSQL-режима задайте SUPABASE_URL и SUPABASE_PUBLISHABLE_KEY")
         if self.postgres_enabled and not self.supabase_service_key:
             raise RuntimeError("Для постоянного хранения медиа задайте SUPABASE_SERVICE_ROLE_KEY в секретах backend-хостинга")
         if not self.postgres_enabled:
@@ -509,7 +511,7 @@ class App:
 
     def supabase_auth_request(self, endpoint, payload):
         if not self.supabase_auth_enabled:
-            raise ApiError("Supabase не настроен: добавьте SUPABASE_URL и SUPABASE_ANON_KEY", 503)
+            raise ApiError("Supabase не настроен: задайте SUPABASE_URL и SUPABASE_PUBLISHABLE_KEY", 503)
         body = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(
             self.supabase_url + "/auth/v1/" + endpoint,
