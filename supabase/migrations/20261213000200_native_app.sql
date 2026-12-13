@@ -701,9 +701,9 @@ begin
   if (select count(*) from public.gifts where kind=p_kind)>=v_supply then raise exception 'Тираж исчерпан'; end if;
   select coalesce(max(serial),0)+1 into v_serial from public.gifts where kind=p_kind;
   if p_kind<>'black_edition' then
-    v_probability:=(v_model_weights[v_model+1]::numeric/ sum(v_model_weights))
-      *(v_backdrop_weights[v_backdrop+1]::numeric/ sum(v_backdrop_weights))
-      *(v_symbol_weights[v_symbol+1]::numeric/ sum(v_symbol_weights));
+    v_probability:=(v_model_weights[v_model+1]::numeric/ 1000)
+      *(v_backdrop_weights[v_backdrop+1]::numeric/ 1395)
+      *(v_symbol_weights[v_symbol+1]::numeric/ 1350);
     v_rarity:=case when v_probability>=0.0025 then 'Common'
       when v_probability>=0.0015 then 'Uncommon'
       when v_probability>=0.0007 then 'Rare'
