@@ -551,25 +551,99 @@ private fun AdminScreen(session: BgSession) {
     var query by remember { mutableStateOf("") }
     var users by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var error by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf("") }
+    var audit by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(session.userId) {
+        try { role = withContext(Dispatchers.IO) { BruliApi.profile(session)?.optString("admin_role").orEmpty() } }
+        catch (e: Exception) { error = e.message ?: "Нет доступа" }
+    }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Админ-панель", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Админ-панель", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Text("Текущая роль: $role", color = Dim, fontSize = 12.sp)
+            }
+            TextButton(onClick = {
+                scope.launch {
+                    try { audit = withContext(Dispatchers.IO) { BruliApi.adminAudit(session) }; error = "" }
+                    catch (e: Exception) { error = e.message ?: "Не удалось открыть журнал" }
+                }
+            }) { Text("Журнал", color = Accent) }
+        }
         BgField(query, { query = it }, "Поиск пользователя")
-        Button(onClick = {
+        Button(enabled = !busy && query.trim().length >= 2, onClick = {
             scope.launch {
+                busy = true
                 try { users = withContext(Dispatchers.IO) { BruliApi.adminUsers(session, query) }; error = "" }
                 catch (e: Exception) { error = e.message ?: "Нет доступа" }
+                finally { busy = false }
             }
         }, colors = ButtonDefaults.buttonColors(containerColor = Accent)) { Text("Искать") }
         if (error.isNotBlank()) Text(error, color = Color(0xFFFF7185))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(users) { user ->
-                Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text("${user.optString("name")} · @${user.optString("login")}", color = Ink, fontWeight = FontWeight.Bold)
-                    Text("ID ${user.optLong("id")} · ${user.optLong("stars")} Брюли · ${user.optString("admin_role", "пользователь")}", color = Dim, fontSize = 12.sp)
+                    Text("ID ${user.optLong("id")} · ${user.optLong("stars")} Брюли · ${user.optString("admin_role").ifBlank { "пользователь" }}", color = Dim, fontSize = 12.sp)
+                    if (user.optBoolean("frozen")) Text("Ограничен: ${user.optString("freeze_reason")}", color = Color(0xFFFFA86B), fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = {
+                            scope.launch {
+                                try { withContext(Dispatchers.IO) { BruliApi.adminVerify(session, user.optLong("id"), !user.optBoolean("verified")) }; reload++; users = withContext(Dispatchers.IO) { BruliApi.adminUsers(session, query) } }
+                                catch (e: Exception) { error = e.message ?: "Ошибка" }
+                            }
+                        }) { Text(if (user.optBoolean("verified")) "Снять галочку" else "Верифицировать", color = Accent) }
+                        TextButton(onClick = {
+                            scope.launch {
+                                try { withContext(Dispatchers.IO) { BruliApi.adminAdjust(session, user.optLong("id"), 100, "credit") }; users = withContext(Dispatchers.IO) { BruliApi.adminUsers(session, query) } }
+                                catch (e: Exception) { error = e.message ?: "Ошибка" }
+                            }
+                        }) { Text("+100 ✦", color = Accent) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        if (user.optBoolean("frozen")) BruliApi.adminUnfreeze(session, user.optLong("id"))
+                                        else BruliApi.adminFreeze(session, user.optLong("id"), "Нарушение правил BruliGram", 3600)
+                                    }
+                                    users = withContext(Dispatchers.IO) { BruliApi.adminUsers(session, query) }
+                                } catch (e: Exception) { error = e.message ?: "Ошибка" }
+                            }
+                        }) { Text(if (user.optBoolean("frozen")) "Снять ограничение" else "Ограничить на час", color = Accent) }
+                        if (role == "owner" && user.optString("admin_role") != "owner") {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try {
+                                        val next = if (user.optString("admin_role") == "moderator") "none" else "moderator"
+                                        withContext(Dispatchers.IO) { BruliApi.adminSetRole(session, user.optLong("id"), next) }
+                                        users = withContext(Dispatchers.IO) { BruliApi.adminUsers(session, query) }
+                                    } catch (e: Exception) { error = e.message ?: "Ошибка роли" }
+                                }
+                            }) { Text(if (user.optString("admin_role") == "moderator") "Снять роль" else "Модератор", color = Accent) }
+                        }
+                    }
                 }
             }
         }
+    }
+    if (audit != null) {
+        AlertDialog(
+            onDismissRequest = { audit = null },
+            title = { Text("Журнал действий") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 440.dp)) {
+                    items(audit!!) { entry ->
+                        Text("#${entry.optLong("id")} · ${entry.optString("action")} · user ${entry.optLong("target")}\n${entry.optString("details")}", color = Ink, fontSize = 12.sp, modifier = Modifier.padding(vertical = 5.dp))
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { audit = null }) { Text("Закрыть") } }
+        )
     }
 }
 
