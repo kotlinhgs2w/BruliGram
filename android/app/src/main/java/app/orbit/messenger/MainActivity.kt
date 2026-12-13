@@ -1090,10 +1090,15 @@ private fun ProfileScreen(session: BgSession, profile: JSONObject?, onProfile: (
     var name by remember(profile) { mutableStateOf(profile?.optString("name").orEmpty()) }
     var bio by remember(profile) { mutableStateOf(profile?.optString("bio").orEmpty()) }
     var status by remember { mutableStateOf("") }
+    var transactions by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var avatarBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var avatarBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    LaunchedEffect(session.userId) {
+        try { transactions = withContext(Dispatchers.IO) { BruliApi.transactions(session) } }
+        catch (_: Exception) {}
+    }
     LaunchedEffect(profile?.optLong("avatar")) {
         val avatarId = profile?.optLong("avatar") ?: 0L
         if (avatarId > 0) {
@@ -1133,6 +1138,13 @@ private fun ProfileScreen(session: BgSession, profile: JSONObject?, onProfile: (
         BgField(name, { name = it }, "Имя")
         BgField(bio, { bio = it }, "О себе")
         Text("Баланс: ${profile?.optLong("stars", 0L) ?: 0L} Брюли", color = Color(0xFFFFD36E))
+        Text("История кошелька", color = Ink, fontWeight = FontWeight.Bold)
+        transactions.take(5).forEach { tx ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(tx.optString("reason"), color = Dim, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                Text((if (tx.optLong("delta") > 0) "+" else "") + tx.optLong("delta") + " ✦", color = if (tx.optLong("delta") > 0) Color(0xFF76D6A5) else Color(0xFFFFA86B), fontSize = 12.sp)
+            }
+        }
         OutlinedButton(onClick = {
             scope.launch {
                 try {
