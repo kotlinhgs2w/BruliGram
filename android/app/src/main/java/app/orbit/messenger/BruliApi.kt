@@ -177,7 +177,31 @@ object BruliApi {
     fun market(session: BgSession): List<JSONObject> =
         get("gifts", session, "price" to "gt.0", "select" to "*", "order" to "id.desc", "limit" to "100")
 
-    fun shop(session: BgSession): List<JSONObject> = emptyList()
+    fun shop(session: BgSession): List<JSONObject> =
+        get("gift_catalog", session, "select" to "*", "order" to "base_price.asc")
+
+    fun purchaseOfficialNft(session: BgSession, kind: String) {
+        rpc(session, "purchase_official_nft", JSONObject().put("p_kind", kind))
+    }
+
+    fun buyMarketGift(session: BgSession, giftId: Long) {
+        rpc(session, "buy_gift", JSONObject().put("p_gift_id", giftId))
+    }
+
+    fun listGift(session: BgSession, giftId: Long, price: Long?) {
+        rpc(session, "list_gift_for_sale", JSONObject().put("p_gift_id", giftId).put("p_price", price))
+    }
+
+    fun setGiftFlag(session: BgSession, giftId: Long, flag: String, enabled: Boolean) {
+        rpc(session, "set_gift_flag", JSONObject().put("p_gift_id", giftId).put("p_flag", flag).put("p_enabled", enabled))
+    }
+
+    fun claimDaily(session: BgSession) {
+        rpc(session, "claim_daily_bruli", JSONObject())
+    }
+
+    private fun rpc(session: BgSession, function: String, payload: JSONObject): String =
+        execute(url("rpc/$function", emptyList()), "POST", payload, session.accessToken)
 
     fun adminUsers(session: BgSession, query: String): List<JSONObject> {
         val q = query.trim()
