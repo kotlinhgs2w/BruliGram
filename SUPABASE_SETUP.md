@@ -22,14 +22,14 @@
 ## 3. Получить публичные параметры проекта
 
 1. Откройте **Project Settings** → **API** (в новом интерфейсе может называться **API Keys**).
-2. Скопируйте Project URL.
-3. Скопируйте публичный ключ **anon / publishable**.
-4. Не копируйте и не публикуйте **service_role / secret key**.
+2. Project URL этого проекта: `https://vyandimwbexgaifbqtin.supabase.co`.
+3. Скопируйте публичный ключ **Publishable** (`sb_publishable_...`).
+4. Не копируйте и не публикуйте **Secret key** (`sb_secret_...`): он даёт полный доступ к базе.
 
 На сервере задаются две переменные окружения:
 
-- `SUPABASE_URL` — Project URL, например `https://YOUR-PROJECT.supabase.co`.
-- `SUPABASE_ANON_KEY` — публичный anon/publishable key.
+- `SUPABASE_URL` — `https://vyandimwbexgaifbqtin.supabase.co`.
+- `SUPABASE_PUBLISHABLE_KEY` — публичный ключ `sb_publishable_...` (код также поддерживает старое имя `SUPABASE_ANON_KEY`).
 
 Не добавляйте реальные ключи в GitHub, README, APK или сообщения. В GitHub Actions/на хостинге используйте раздел Environment variables / Secrets.
 
