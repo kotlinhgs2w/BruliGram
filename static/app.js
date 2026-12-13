@@ -113,6 +113,7 @@ function form(title, fields, submit, label = "Сохранить") {
 }
 
 /* ---------- auth ---------- */
+// Supabase email/password auth is enabled when the server has its public project settings.
 async function showAuth() {
   let registering = false;
   const config = await fetch("/api/config").then((r) => r.json()).catch(() => ({ supabase_auth: false }));
