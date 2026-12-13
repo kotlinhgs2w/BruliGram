@@ -240,6 +240,42 @@ object BruliApi {
     fun adminUsers(session: BgSession, query: String): List<JSONObject> {
         val q = query.trim()
         if (q.length < 2) return emptyList()
-        return get("users", session, "select" to "id,login,name,stars,verified", "or" to "(login.ilike.*$q*,name.ilike.*$q*)", "limit" to "50")
+        return get("users", session, "select" to "id,login,name,stars,verified", "or" to "(login.ilike.*$q*,name.ilike.*$q*)", "limit" to "50").map { user ->
+            val id = user.optLong("id")
+            user.put("admin_role", get("admin_roles", session, "user_id" to "eq.$id", "select" to "role").firstOrNull()?.optString("role").orEmpty())
+            val freeze = get("freezes", session, "user_id" to "eq.$id", "select" to "reason,expires").firstOrNull()
+            user.put("frozen", freeze != null && (freeze.isNull("expires") || freeze.optLong("expires") > System.currentTimeMillis() / 1000))
+            user.put("freeze_reason", freeze?.optString("reason").orEmpty())
+            user
+        }
     }
+
+    fun adminSetRole(session: BgSession, target: Long, role: String) {
+        rpc(session, "admin_set_role", JSONObject().put("p_target", target).put("p_role", role))
+    }
+
+    fun adminFreeze(session: BgSession, target: Long, reason: String, duration: Long?) {
+        val payload = JSONObject().put("p_target", target).put("p_reason", reason)
+        if (duration != null) payload.put("p_duration", duration)
+        rpc(session, "admin_freeze_user", payload)
+    }
+
+    fun adminUnfreeze(session: BgSession, target: Long) {
+        rpc(session, "admin_unfreeze_user", JSONObject().put("p_target", target))
+    }
+
+    fun adminAdjust(session: BgSession, target: Long, amount: Long, action: String) {
+        rpc(session, "admin_adjust_stars", JSONObject().put("p_target", target).put("p_amount", amount).put("p_action", action))
+    }
+
+    fun adminVerify(session: BgSession, target: Long, verified: Boolean) {
+        rpc(session, "admin_set_verified", JSONObject().put("p_target", target).put("p_verified", verified))
+    }
+
+    fun adminBadge(session: BgSession, target: Long, badge: String, remove: Boolean = false) {
+        rpc(session, "admin_set_badge", JSONObject().put("p_target", target).put("p_badge", badge).put("p_remove", remove))
+    }
+
+    fun adminAudit(session: BgSession): List<JSONObject> =
+        get("audit_log", session, "select" to "id,actor,action,target,details,created", "order" to "id.desc", "limit" to "100")
 }
