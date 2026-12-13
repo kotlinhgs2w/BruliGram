@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -540,6 +541,11 @@ class App:
         auth_id = auth_user.get("id")
         if not auth_id:
             raise ApiError("Supabase не вернул идентификатор аккаунта", 502)
+        if self.postgres_enabled:
+            try:
+                auth_id = uuid.UUID(str(auth_id))
+            except (ValueError, TypeError, AttributeError):
+                raise ApiError("Supabase вернул неверный UUID аккаунта", 502)
         row = self.one("SELECT id FROM users WHERE supabase_uid=?", auth_id)
         if row:
             self.run("UPDATE users SET email=? WHERE id=?", email, row["id"])
