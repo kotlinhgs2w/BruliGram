@@ -216,11 +216,11 @@ end $$;
 -- Compatibility functions used by the existing application queries.
 create or replace function public.fold(input text)
 returns text language sql immutable parallel safe
-as $ select lower(coalesce(input, '')) $;
+as $fn$ select lower(coalesce(input, '')) $fn$;
 
 create or replace function public.json_extract(document text, path text)
 returns text language plpgsql immutable parallel safe
-as $
+as $fn$
 declare
   parsed jsonb;
   key_name text;
@@ -231,7 +231,7 @@ begin
 exception when others then
   return null;
 end
-$;
+$fn$;
 
 -- RLS is enabled as a safety net. The app server will connect with a private
 -- backend database credential; never expose it to browsers or the Android APK.
