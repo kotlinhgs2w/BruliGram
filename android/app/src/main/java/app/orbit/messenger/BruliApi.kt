@@ -134,7 +134,7 @@ object BruliApi {
     }
 
     fun messages(session: BgSession, chatId: Long): List<JSONObject> =
-        get("messages", session, "chat_id" to "eq.$chatId", "select" to "id,chat_id,sender,kind,text,file_id,reply_to,fwd,edited,created,pinned,extra,files(name,mime,size)", "order" to "id.desc", "limit" to "100")
+        get("messages", session, "chat_id" to "eq.$chatId", "select" to "id,chat_id,sender,kind,text,file_id,reply_to,fwd,edited,created,pinned,extra,files(name,mime,size),reactions(user_id,emoji)", "order" to "id.desc", "limit" to "100")
 
     fun createChat(session: BgSession, type: String, title: String, about: String, username: String?): JSONObject {
         require(type == "group" || type == "channel") { "Неверный тип чата" }
@@ -167,11 +167,34 @@ object BruliApi {
         execute(url("members", listOf("chat_id" to "eq.$chatId", "user_id" to "eq.${session.internalId}")), "DELETE", token = session.accessToken)
     }
 
-    fun sendMessage(session: BgSession, chatId: Long, text: String) {
-        post("messages", session, JSONObject()
+    fun sendMessage(session: BgSession, chatId: Long, text: String, replyTo: Long? = null) {
+        val payload = JSONObject()
             .put("chat_id", chatId).put("sender", session.internalId)
             .put("kind", "text").put("text", text).put("created", System.currentTimeMillis() / 1000)
-            .put("extra", "{}"))
+            .put("extra", "{}")
+        if (replyTo != null) payload.put("reply_to", replyTo)
+        post("messages", session, payload)
+    }
+
+    fun editMessage(session: BgSession, messageId: Long, text: String) {
+        execute(url("messages", listOf("id" to "eq.$messageId")), "PATCH",
+            JSONObject().put("text", text.take(4096)).put("edited", System.currentTimeMillis() / 1000),
+            session.accessToken, "return=minimal")
+    }
+
+    fun deleteMessage(session: BgSession, messageId: Long) {
+        execute(url("messages", listOf("id" to "eq.$messageId")), "DELETE", token = session.accessToken)
+    }
+
+    fun pinMessage(session: BgSession, messageId: Long, pinned: Boolean) {
+        execute(url("messages", listOf("id" to "eq.$messageId")), "PATCH",
+            JSONObject().put("pinned", if (pinned) 1 else 0), session.accessToken, "return=minimal")
+    }
+
+    fun reactMessage(session: BgSession, messageId: Long, emoji: String) {
+        execute(url("reactions", listOf("message_id" to "eq.$messageId", "user_id" to "eq.${session.internalId}")),
+            "DELETE", token = session.accessToken)
+        post("reactions", session, JSONObject().put("message_id", messageId).put("user_id", session.internalId).put("emoji", emoji))
     }
 
     fun uploadFile(session: BgSession, bytes: ByteArray, name: String, mime: String): Long {
