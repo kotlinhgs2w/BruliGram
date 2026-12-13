@@ -612,3 +612,47 @@ grant execute on function public.admin_unfreeze_user(bigint) to authenticated;
 grant execute on function public.admin_adjust_stars(bigint,bigint,text) to authenticated;
 grant execute on function public.admin_set_verified(bigint,boolean) to authenticated;
 grant execute on function public.admin_set_badge(bigint,text,boolean) to authenticated;
+
+-- Apply freezes consistently to direct native-client write paths.
+create or replace function public.is_bruli_frozen()
+returns boolean language sql stable security definer
+set search_path=public
+as $$
+  select exists(
+    select 1 from public.freezes
+    where user_id=public.current_bruli_user_id()
+      and (expires is null or expires>extract(epoch from now())::bigint)
+  )
+$$;
+revoke all on function public.is_bruli_frozen() from public;
+grant execute on function public.is_bruli_frozen() to authenticated;
+
+drop policy if exists bruli_chats_create on public.chats;
+create policy bruli_chats_create on public.chats for insert to authenticated
+with check (owner=public.current_bruli_user_id() and not public.is_bruli_frozen());
+
+drop policy if exists bruli_messages_insert on public.messages;
+create policy bruli_messages_insert on public.messages for insert to authenticated
+with check (sender=public.current_bruli_user_id() and not public.is_bruli_frozen()
+  and public.is_chat_member(chat_id)
+  and (not exists(select 1 from public.chats c where c.id=chat_id and c.type='channel')
+       or public.is_chat_admin(chat_id)));
+
+drop policy if exists bruli_files_insert on public.files;
+create policy bruli_files_insert on public.files for insert to authenticated
+with check (owner=public.current_bruli_user_id() and not public.is_bruli_frozen());
+
+drop policy if exists bruli_stories_insert on public.stories;
+create policy bruli_stories_insert on public.stories for insert to authenticated
+with check (user_id=public.current_bruli_user_id() and not public.is_bruli_frozen());
+
+drop policy if exists bruli_storage_read on storage.objects;
+create policy bruli_storage_read on storage.objects for select to authenticated
+using (bucket_id='bruligram-media' and (
+  (storage.foldername(name))[1]=public.current_bruli_user_id()::text
+  or exists(
+    select 1 from public.files f
+    join public.messages m on m.file_id=f.id
+    where f.path=name and public.is_chat_member(m.chat_id)
+  )
+));
