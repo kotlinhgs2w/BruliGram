@@ -838,3 +838,139 @@ drop policy if exists bruli_stories_insert on public.stories;
 create policy bruli_stories_insert on public.stories for insert to authenticated
 with check (user_id=public.current_bruli_user_id() and not public.is_bruli_frozen()
   and file_id is not null and exists(select 1 from public.files f where f.id=file_id and f.owner=public.current_bruli_user_id()));
+
+-- Username marketplace: all balances and auctions are settled atomically in PostgreSQL.
+create or replace function public.buy_name(p_id bigint,p_expected_price bigint)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare
+  v_user bigint:=public.current_bruli_user_id();
+  v_owner bigint;
+  v_price bigint;
+  v_auction bigint;
+  v_value text;
+  v_now bigint:=extract(epoch from now())::bigint;
+begin
+  if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
+  select owner,price,auction_end,value into v_owner,v_price,v_auction,v_value
+  from public.names where id=p_id for update;
+  if not found or v_price is null or v_auction is not null or v_owner=v_user then raise exception 'Лот недоступен для покупки'; end if;
+  if v_price<>p_expected_price then raise exception 'Цена изменилась, обнови маркет'; end if;
+  update public.users set stars=stars-v_price where id=v_user and stars>=v_price;
+  if not found then raise exception 'Недостаточно Брюли'; end if;
+  if v_owner is not null then
+    update public.users set stars=stars+v_price where id=v_owner;
+    insert into public.tx(user_id,delta,reason,created) values(v_owner,v_price,'Продажа '||v_value,v_now);
+  end if;
+  update public.names set owner=v_user,active=0,price=null where id=p_id;
+  insert into public.tx(user_id,delta,reason,created) values(v_user,-v_price,'Покупка '||v_value,v_now);
+end
+$$;
+
+create or replace function public.bid_name(p_id bigint,p_amount bigint)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare
+  v_user bigint:=public.current_bruli_user_id();
+  v_owner bigint;
+  v_price bigint;
+  v_end bigint;
+  v_top bigint;
+  v_bidder bigint;
+  v_value text;
+  v_min bigint;
+  v_now bigint:=extract(epoch from now())::bigint;
+begin
+  if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
+  select owner,price,auction_end,top_bid,bidder,value into v_owner,v_price,v_end,v_top,v_bidder,v_value
+  from public.names where id=p_id for update;
+  if not found or v_end is null or v_end<=v_now or v_owner=v_user then raise exception 'Аукцион недоступен'; end if;
+  v_min:=case when v_top is null then v_price else v_top+greatest(1,v_top/20) end;
+  if p_amount<v_min or p_amount>1000000000 then raise exception 'Минимальная ставка: '||v_min; end if;
+  if v_bidder is not null then
+    update public.users set stars=stars+v_top where id=v_bidder;
+    insert into public.tx(user_id,delta,reason,created) values(v_bidder,v_top,'Возврат ставки: '||v_value,v_now);
+  end if;
+  update public.users set stars=stars-p_amount where id=v_user and stars>=p_amount;
+  if not found then raise exception 'Недостаточно Брюли'; end if;
+  update public.names set top_bid=p_amount,bidder=v_user where id=p_id;
+  insert into public.tx(user_id,delta,reason,created) values(v_user,-p_amount,'Ставка: '||v_value,v_now);
+end
+$$;
+
+create or replace function public.set_name_sale(p_id bigint,p_price bigint,p_auction_hours integer default null)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_user bigint:=public.current_bruli_user_id(); v_bidder bigint; v_owner bigint; v_now bigint:=extract(epoch from now())::bigint;
+begin
+  if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
+  select owner,bidder into v_owner,v_bidder from public.names where id=p_id for update;
+  if not found or v_owner<>v_user then raise exception 'Это не твой username'; end if;
+  if v_bidder is not null then raise exception 'Уже есть ставки, отменить нельзя'; end if;
+  if p_price is not null and (p_price<1 or p_price>1000000000) then raise exception 'Неверная цена'; end if;
+  if p_auction_hours is not null and (p_auction_hours<1 or p_auction_hours>168) then raise exception 'Аукцион: от 1 до 168 часов'; end if;
+  update public.names set price=p_price,
+    auction_end=case when p_price is not null and p_auction_hours is not null then v_now+p_auction_hours*3600 else null end,
+    active=case when p_price is null then active else 0 end
+  where id=p_id;
+end
+$$;
+
+create or replace function public.toggle_name(p_id bigint,p_on boolean)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_user bigint:=public.current_bruli_user_id(); v_owner bigint; v_price bigint;
+begin
+  select owner,price into v_owner,v_price from public.names where id=p_id;
+  if not found or v_owner<>v_user or v_price is not null then raise exception 'Сначала сними username с продажи'; end if;
+  update public.names set active=case when p_on then 1 else 0 end where id=p_id;
+end
+$$;
+
+create or replace function public.mint_name(p_value text)
+returns bigint language plpgsql security definer set search_path=public
+as $$
+declare v_user bigint:=public.current_bruli_user_id(); v_value text:=lower(ltrim(trim(coalesce(p_value,'')),'@')); v_id bigint; v_now bigint:=extract(epoch from now())::bigint;
+begin
+  if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
+  if v_value !~ '^[a-z0-9_]{5,32}$' then raise exception 'Username: 5–32 символа, латиница, цифры и _'; end if;
+  if exists(select 1 from public.names where value=v_value) then raise exception 'Username уже занят'; end if;
+  update public.users set stars=stars-1000 where id=v_user and stars>=1000;
+  if not found then raise exception 'Для выпуска нужно 1000 Брюли'; end if;
+  insert into public.names(type,value,owner) values('username',v_value,v_user) returning id into v_id;
+  insert into public.tx(user_id,delta,reason,created) values(v_user,-1000,'Выпуск @'||v_value,v_now);
+  return v_id;
+end
+$$;
+
+create or replace function public.settle_name_auctions()
+returns void language plpgsql security definer set search_path=public
+as $$
+declare n record; v_now bigint:=extract(epoch from now())::bigint;
+begin
+  for n in select * from public.names where auction_end is not null and auction_end<=v_now for update loop
+    if n.bidder is not null then
+      if n.owner is not null then
+        update public.users set stars=stars+n.top_bid where id=n.owner;
+        insert into public.tx(user_id,delta,reason,created) values(n.owner,n.top_bid,'Аукцион: '||n.value,v_now);
+      end if;
+      update public.names set owner=n.bidder,active=0,price=null,auction_end=null,top_bid=null,bidder=null where id=n.id;
+    else
+      update public.names set auction_end=null,price=case when owner is null then price end where id=n.id;
+    end if;
+  end loop;
+end
+$$;
+
+revoke all on function public.buy_name(bigint,bigint) from public;
+revoke all on function public.bid_name(bigint,bigint) from public;
+revoke all on function public.set_name_sale(bigint,bigint,integer) from public;
+revoke all on function public.toggle_name(bigint,boolean) from public;
+revoke all on function public.mint_name(text) from public;
+revoke all on function public.settle_name_auctions() from public;
+grant execute on function public.buy_name(bigint,bigint) to authenticated;
+grant execute on function public.bid_name(bigint,bigint) to authenticated;
+grant execute on function public.set_name_sale(bigint,bigint,integer) to authenticated;
+grant execute on function public.toggle_name(bigint,boolean) to authenticated;
+grant execute on function public.mint_name(text) to authenticated;
+grant execute on function public.settle_name_auctions() to authenticated;
