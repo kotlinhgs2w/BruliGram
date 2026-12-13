@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -949,12 +950,45 @@ private fun ProfileScreen(session: BgSession, profile: JSONObject?, onProfile: (
     var name by remember(profile) { mutableStateOf(profile?.optString("name").orEmpty()) }
     var bio by remember(profile) { mutableStateOf(profile?.optString("bio").orEmpty()) }
     var status by remember { mutableStateOf("") }
+    var avatarBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var avatarBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    LaunchedEffect(profile?.optLong("avatar")) {
+        val avatarId = profile?.optLong("avatar") ?: 0L
+        if (avatarId > 0) {
+            try {
+                val bytes = withContext(Dispatchers.IO) { BruliApi.downloadFile(session, avatarId) }
+                avatarBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            } catch (_: Exception) {}
+        } else avatarBitmap = null
+    }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            avatarBusy = true
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw java.io.IOException("Не удалось прочитать изображение")
+                }
+                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                require(mime.startsWith("image/")) { "Выбери изображение" }
+                val fileId = withContext(Dispatchers.IO) { BruliApi.uploadFile(session, bytes, "avatar-${System.currentTimeMillis()}", mime) }
+                withContext(Dispatchers.IO) { BruliApi.updateAvatar(session, fileId) }
+                onProfile(withContext(Dispatchers.IO) { BruliApi.profile(session) })
+                avatarBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                status = "Аватар обновлён"
+            } catch (e: Exception) { status = e.message ?: "Не удалось обновить аватар" }
+            finally { avatarBusy = false }
+        }
+    }
     Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Мой профиль", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        Box(Modifier.size(86.dp).background(Accent, CircleShape), contentAlignment = Alignment.Center) {
-            Text(name.firstOrNull()?.uppercase() ?: "B", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+        Box(Modifier.size(86.dp).background(Accent, CircleShape).clip(CircleShape), contentAlignment = Alignment.Center) {
+            if (avatarBitmap != null) Image(avatarBitmap!!, contentDescription = "Аватар", modifier = Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+            else Text(name.firstOrNull()?.uppercase() ?: "B", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
         }
+        TextButton(enabled = !avatarBusy, onClick = { avatarPicker.launch("image/*") }) { Text(if (avatarBusy) "Загрузка…" else "Изменить фото профиля", color = Accent) }
         Text("@${profile?.optString("login") ?: ""}", color = Dim)
         BgField(name, { name = it }, "Имя")
         BgField(bio, { bio = it }, "О себе")
