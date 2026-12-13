@@ -130,7 +130,21 @@ object BruliApi {
             "select" to "chat_id,role,pinned,muted,archived,chats(id,type,title,about,avatar,owner,username,created)",
             "order" to "chat_id.desc"
         )
-        return rows.mapNotNull { it.optJSONObject("chats") }
+        return rows.mapNotNull { row ->
+            row.optJSONObject("chats")?.apply {
+                put("_role", row.optString("role"))
+                put("_pinned", row.optInt("pinned"))
+                put("_muted", row.optInt("muted"))
+                put("_archived", row.optInt("archived"))
+                put("_last_read", row.optLong("last_read"))
+            }
+        }
+    }
+
+    fun setChatFlag(session: BgSession, chatId: Long, flag: String, enabled: Boolean) {
+        require(flag in setOf("pinned","muted","archived"))
+        execute(url("members", listOf("chat_id" to "eq.$chatId", "user_id" to "eq.${session.internalId}")),
+            "PATCH", JSONObject().put(flag, if (enabled) 1 else 0), session.accessToken, "return=minimal")
     }
 
     fun messages(session: BgSession, chatId: Long): List<JSONObject> =
