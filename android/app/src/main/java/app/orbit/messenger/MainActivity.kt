@@ -1,6 +1,7 @@
 package app.orbit.messenger
 
 import android.os.Bundle
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -12,6 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,10 +47,27 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun BruliGramApp() {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("bruligram_auth", Context.MODE_PRIVATE) }
     var session by remember { mutableStateOf<BgSession?>(null) }
     var profile by remember { mutableStateOf<JSONObject?>(null) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val refreshToken = prefs.getString("refresh_token", null)
+        if (!refreshToken.isNullOrBlank()) {
+            busy = true
+            try {
+                val restored = withContext(Dispatchers.IO) { BruliApi.restoreSession(refreshToken) }
+                session = restored
+                profile = withContext(Dispatchers.IO) { BruliApi.profile(restored) }
+                prefs.edit().putString("refresh_token", restored.refreshToken).apply()
+            } catch (_: Exception) {
+                prefs.edit().clear().apply()
+            } finally { busy = false }
+        }
+    }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -70,6 +89,7 @@ private fun BruliGramApp() {
                                 else BruliApi.signIn(email, password)
                             }
                             session = newSession
+                            prefs.edit().putString("refresh_token", newSession.refreshToken).apply()
                             profile = withContext(Dispatchers.IO) { BruliApi.profile(newSession) }
                         } catch (e: Exception) {
                             error = e.message ?: "Не удалось войти"
@@ -82,7 +102,7 @@ private fun BruliGramApp() {
                 session = session!!,
                 profile = profile,
                 onProfile = { profile = it },
-                onLogout = { session = null; profile = null }
+                onLogout = { prefs.edit().clear().apply(); session = null; profile = null }
             )
         }
     }
