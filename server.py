@@ -516,7 +516,7 @@ class App:
         if self.supabase_auth_enabled:
             email = need_str(data, "email", 254, 5).lower()
             password = need_str(data, "password", 128, 8)
-            if not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", email):
+            if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
                 raise ApiError("Введите адрес электронной почты в формате name@example.com")
             display_name = need_str(data, "name", 64, 0, "")
             result = self.supabase_auth_request("signup", {
@@ -547,7 +547,7 @@ class App:
         if self.supabase_auth_enabled:
             email = need_str(data, "email", 254, 5).lower()
             password = need_str(data, "password", 128, 1)
-            if not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", email):
+            if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
                 raise ApiError("Введите корректную электронную почту")
             result = self.supabase_auth_request("token?grant_type=password", {"email": email, "password": password})
             auth_user = result.get("user") or {}
