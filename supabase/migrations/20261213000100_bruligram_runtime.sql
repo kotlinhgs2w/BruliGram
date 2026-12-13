@@ -59,7 +59,7 @@ create table if not exists public.messages (
   edited bigint,
   created bigint not null,
   pinned integer not null default 0,
-  extra jsonb not null default '{}'::jsonb
+  extra text not null default '{}'
 );
 create index if not exists messages_chat on public.messages(chat_id,id);
 create index if not exists messages_created on public.messages(created);
@@ -211,6 +211,27 @@ begin
       foreign key(reply_to) references public.messages(id) on delete set null;
   end if;
 end $$;
+
+
+-- Compatibility functions used by the existing application queries.
+create or replace function public.fold(input text)
+returns text language sql immutable parallel safe
+as $ select lower(coalesce(input, '')) $;
+
+create or replace function public.json_extract(document text, path text)
+returns text language plpgsql immutable parallel safe
+as $
+declare
+  parsed jsonb;
+  key_name text;
+begin
+  parsed := coalesce(document, '{}')::jsonb;
+  key_name := split_part(path, '.', 2);
+  return parsed ->> key_name;
+exception when others then
+  return null;
+end
+$;
 
 -- RLS is enabled as a safety net. The app server will connect with a private
 -- backend database credential; never expose it to browsers or the Android APK.
