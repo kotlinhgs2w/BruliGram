@@ -503,7 +503,7 @@ as $$
 declare v_actor bigint:=public.current_bruli_user_id(); v_role text;
 begin
   select role into v_role from public.admin_roles where user_id=v_actor;
-  if v_role<>'owner' then raise exception 'Только владелец может назначать роли'; end if;
+  if v_role is distinct from 'owner' then raise exception 'Только владелец может назначать роли'; end if;
   if p_target=v_actor or not exists(select 1 from public.users where id=p_target) then raise exception 'Нельзя изменить эту учётную запись'; end if;
   if exists(select 1 from public.admin_roles where user_id=p_target and role='owner') then raise exception 'Нельзя изменить владельца'; end if;
   if p_role='none' then delete from public.admin_roles where user_id=p_target;
@@ -577,7 +577,7 @@ as $$
 declare v_actor bigint:=public.current_bruli_user_id(); v_role text;
 begin
   select role into v_role from public.admin_roles where user_id=v_actor;
-  if v_role not in ('owner','admin') then raise exception 'Недостаточно прав'; end if;
+  if coalesce(v_role,'') not in ('owner','admin') then raise exception 'Недостаточно прав'; end if;
   update public.users set verified=case when p_verified then 1 else 0 end where id=p_target;
   if not found then raise exception 'Пользователь не найден'; end if;
   insert into public.audit_log(actor,action,target,details,created)
