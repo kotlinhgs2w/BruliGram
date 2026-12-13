@@ -463,6 +463,8 @@ object BruliApi {
             val freeze = get("freezes", session, "user_id" to "eq.$id", "select" to "reason,expires").firstOrNull()
             user.put("frozen", freeze != null && (freeze.isNull("expires") || freeze.optLong("expires") > System.currentTimeMillis() / 1000))
             user.put("freeze_reason", freeze?.optString("reason").orEmpty())
+            val badges = get("user_badges", session, "user_id" to "eq.$id", "select" to "badge").map { it.optString("badge") }
+            user.put("badges", JSONArray(badges))
             user
         }
     }
