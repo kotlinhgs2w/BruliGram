@@ -33,8 +33,8 @@ jobs:
           test -f orbit/tests/test_api.py
           cp -a orbit/. .
           rm -rf orbit
+          rm -f .github/workflows/android.yml
           rm -f bruligram-stage.zip zip
-          rm -f .github/workflows/import-project.yml
           git status --short
       - name: Commit imported project
         shell: bash
