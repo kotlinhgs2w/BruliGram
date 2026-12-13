@@ -136,6 +136,37 @@ object BruliApi {
     fun messages(session: BgSession, chatId: Long): List<JSONObject> =
         get("messages", session, "chat_id" to "eq.$chatId", "select" to "id,chat_id,sender,kind,text,file_id,reply_to,fwd,edited,created,pinned,extra", "order" to "id.desc", "limit" to "100")
 
+    fun createChat(session: BgSession, type: String, title: String, about: String, username: String?): JSONObject {
+        require(type == "group" || type == "channel") { "Неверный тип чата" }
+        val payload = JSONObject()
+            .put("type", type).put("title", title.take(64)).put("about", about.take(500))
+            .put("owner", session.internalId).put("created", System.currentTimeMillis() / 1000)
+        if (!username.isNullOrBlank()) payload.put("username", username.lowercase())
+        val chat = post("chats", session, payload).firstOrNull() ?: throw IOException("Не удалось создать чат")
+        post("members", session, JSONObject().put("chat_id", chat.optLong("id")).put("user_id", session.internalId).put("role", "owner"))
+        return chat
+    }
+
+    fun searchPublicChannels(session: BgSession, query: String): List<JSONObject> {
+        val params = mutableListOf(
+            "select" to "id,type,title,about,username,owner,created",
+            "type" to "eq.channel",
+            "username" to "not.is.null",
+            "limit" to "30",
+            "order" to "created.desc"
+        )
+        if (query.trim().length >= 2) params.add("or" to "(title.ilike.*${query.trim()}*,username.ilike.*${query.trim().removePrefix("@")}*)")
+        return get("chats", session, *params.toTypedArray())
+    }
+
+    fun joinChat(session: BgSession, chatId: Long) {
+        post("members", session, JSONObject().put("chat_id", chatId).put("user_id", session.internalId).put("role", "member"))
+    }
+
+    fun leaveChat(session: BgSession, chatId: Long) {
+        execute(url("members", listOf("chat_id" to "eq.$chatId", "user_id" to "eq.${session.internalId}")), "DELETE", token = session.accessToken)
+    }
+
     fun sendMessage(session: BgSession, chatId: Long, text: String) {
         post("messages", session, JSONObject()
             .put("chat_id", chatId).put("sender", session.internalId)
