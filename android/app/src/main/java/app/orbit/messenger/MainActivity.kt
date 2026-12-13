@@ -138,13 +138,14 @@ private fun AuthScreen(
             Text("BRULIGRAM", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
             Text("Твои чаты. Твоя коллекция.", color = Dim)
             Spacer(Modifier.height(12.dp))
-            if (register) BgField(username, { username = it }, "Уникальный username")
+            if (register) BgField(username, { username = it.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '_' }.take(32) }, "Уникальный username")
+            if (register) Text("3–32 символа: латиница, цифры и _, первая буква", color = Dim, fontSize = 10.sp)
             BgField(email, { email = it }, "Электронная почта")
             BgField(password, { password = it }, "Пароль", secret = true)
             if (error.isNotBlank()) Text(error, color = Color(0xFFFF7185), fontSize = 13.sp)
             Button(
                 onClick = { onAuth(email.trim(), password, username.trim().lowercase(), register) },
-                enabled = !busy && email.isNotBlank() && password.length >= 8 && (!register || username.length >= 3),
+                enabled = !busy && email.isNotBlank() && password.length >= 8 && (!register || username.matches(Regex("^[a-z][a-z0-9_]{2,31}$"))),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Accent)
             ) { Text(if (busy) "Подключение…" else if (register) "Создать аккаунт" else "Войти") }
