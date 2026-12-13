@@ -56,7 +56,7 @@ jobs:
           c.execute("CREATE ROLE anon")
           c.execute("CREATE ROLE authenticated")
           c.execute("CREATE SCHEMA auth")
-          c.execute("CREATE TABLE auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb)")
+          c.execute("CREATE TABLE auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb, created_at timestamptz default now())")
           c.execute("CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT nullif(current_setting(''request.jwt.claim.sub'', true), '''')::uuid'")
           c.execute("CREATE SCHEMA storage")
           c.execute("CREATE TABLE storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint)")
