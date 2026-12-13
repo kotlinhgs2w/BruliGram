@@ -176,6 +176,21 @@ object BruliApi {
         post("messages", session, payload)
     }
 
+    fun sendPoll(session: BgSession, chatId: Long, question: String, options: List<String>) {
+        require(question.isNotBlank() && options.size in 2..10 && options.all { it.isNotBlank() && it.length <= 100 }) { "Опрос: вопрос и 2–10 вариантов" }
+        val extra = JSONObject().put("options", JSONArray(options.map { it.trim() }))
+        post("messages", session, JSONObject()
+            .put("chat_id", chatId).put("sender", session.internalId)
+            .put("kind", "poll").put("text", question.trim().take(4096))
+            .put("created", System.currentTimeMillis() / 1000).put("extra", extra.toString()))
+    }
+
+    fun votePoll(session: BgSession, messageId: Long, option: Int) {
+        execute(url("votes", listOf("message_id" to "eq.$messageId", "user_id" to "eq.${session.internalId}")),
+            "DELETE", token = session.accessToken)
+        post("votes", session, JSONObject().put("message_id", messageId).put("user_id", session.internalId).put("option", option))
+    }
+
     fun editMessage(session: BgSession, messageId: Long, text: String) {
         execute(url("messages", listOf("id" to "eq.$messageId")), "PATCH",
             JSONObject().put("text", text.take(4096)).put("edited", System.currentTimeMillis() / 1000),
