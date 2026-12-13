@@ -1017,3 +1017,70 @@ revoke all on function public.pin_message(bigint,boolean) from public;
 revoke all on function public.set_chat_member_role(bigint,bigint,text) from public;
 grant execute on function public.pin_message(bigint,boolean) to authenticated;
 grant execute on function public.set_chat_member_role(bigint,bigint,text) to authenticated;
+
+create or replace function public.send_regular_gift(
+  p_target_user_id bigint,p_kind text,p_note text default '',p_anonymous boolean default false
+)
+returns bigint language plpgsql security definer set search_path=public
+as $$
+declare
+  v_user bigint:=public.current_bruli_user_id();
+  v_offer public.gift_catalog%rowtype;
+  v_gift_id bigint;
+  v_chat_id bigint;
+  v_now bigint:=extract(epoch from now())::bigint;
+begin
+  if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
+  if p_target_user_id=v_user or not exists(select 1 from public.users where id=p_target_user_id) then raise exception 'Получатель не найден'; end if;
+  if exists(select 1 from public.blocks where (user_id=v_user and blocked=p_target_user_id) or (user_id=p_target_user_id and blocked=v_user)) then
+    raise exception 'Подарок этому пользователю недоступен';
+  end if;
+  if p_kind='black_edition' then raise exception 'Этот предмет нельзя купить как обычный подарок'; end if;
+  select * into v_offer from public.gift_catalog where kind=p_kind;
+  if not found then raise exception 'Неизвестный подарок'; end if;
+  if (select count(*) from public.gifts where kind=p_kind)>=v_offer.supply then raise exception 'Подарок распродан'; end if;
+  if length(coalesce(p_note,''))>128 then raise exception 'Подпись слишком длинная'; end if;
+  update public.users set stars=stars-v_offer.base_price where id=v_user and stars>=v_offer.base_price;
+  if not found then raise exception 'Недостаточно Брюли'; end if;
+  insert into public.gifts(kind,owner,sender,serial,model,backdrop,symbol,price,note,anonymous,created,rarity)
+  values(p_kind,p_target_user_id,v_user,null,0,0,0,0,coalesce(p_note,''),case when p_anonymous then 1 else 0 end,v_now,'Common')
+  returning id into v_gift_id;
+  insert into public.tx(user_id,delta,reason,created)
+  values(v_user,-v_offer.base_price,'Подарок «'||v_offer.title||'»',v_now);
+  insert into public.gift_history(gift_id,from_user,to_user,action,created)
+  values(v_gift_id,case when p_anonymous then null else v_user end,p_target_user_id,'gift',v_now);
+  if not p_anonymous then
+    v_chat_id:=public.open_private_chat(p_target_user_id);
+    insert into public.messages(chat_id,sender,kind,text,created,extra)
+    values(v_chat_id,v_user,'gift',coalesce(p_note,''),v_now,jsonb_build_object('gift_id',v_gift_id)::text);
+  end if;
+  return v_gift_id;
+end
+$$;
+
+create or replace function public.convert_regular_gift(p_gift_id bigint)
+returns bigint language plpgsql security definer set search_path=public
+as $$
+declare
+  v_user bigint:=public.current_bruli_user_id();
+  v_kind text;
+  v_value bigint;
+  v_now bigint:=extract(epoch from now())::bigint;
+begin
+  select g.kind,c.convert_value into v_kind,v_value
+  from public.gifts g join public.gift_catalog c on c.kind=g.kind
+  where g.id=p_gift_id and g.owner=v_user and g.serial is null and g.sender is not null
+  for update of g;
+  if not found then raise exception 'Этот подарок нельзя обменять'; end if;
+  delete from public.gifts where id=p_gift_id;
+  update public.users set stars=stars+v_value where id=v_user;
+  insert into public.tx(user_id,delta,reason,created)
+  values(v_user,v_value,'Обмен подарка на Брюли',v_now);
+  return v_value;
+end
+$$;
+
+revoke all on function public.send_regular_gift(bigint,text,text,boolean) from public;
+revoke all on function public.convert_regular_gift(bigint) from public;
+grant execute on function public.send_regular_gift(bigint,text,text,boolean) to authenticated;
+grant execute on function public.convert_regular_gift(bigint) to authenticated;
