@@ -2,8 +2,11 @@ package app.orbit.messenger
 
 import android.os.Bundle
 import android.content.Context
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -306,6 +309,25 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     var error by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var uploading by remember { mutableStateOf(false) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            uploading = true
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw java.io.IOException("Не удалось прочитать файл")
+                }
+                val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                val fileId = withContext(Dispatchers.IO) { BruliApi.uploadFile(session, bytes, "BruliGram-${System.currentTimeMillis()}", mime) }
+                withContext(Dispatchers.IO) { BruliApi.sendFileMessage(session, chat.optLong("id"), fileId, mime) }
+                reload()
+                error = ""
+            } catch (e: Exception) { error = e.message ?: "Не удалось отправить файл" }
+            finally { uploading = false }
+        }
+    }
     val chatId = chat.optLong("id")
     suspend fun reload() {
         messages = withContext(Dispatchers.IO) { BruliApi.messages(session, chatId) }
@@ -329,7 +351,11 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                 val mine = msg.optLong("sender") == session.internalId
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                     Column(Modifier.widthIn(max = 300.dp).background(if (mine) Mine else Panel, RoundedCornerShape(16.dp)).padding(11.dp)) {
-                        Text(msg.optString("text"), color = Ink)
+                        if (msg.optLong("file_id") > 0) {
+                            val file = msg.optJSONObject("files")
+                            Text("📎 ${file?.optString("name")?.ifBlank { "Вложение" } ?: "Вложение"}", color = Accent)
+                        }
+                        if (msg.optString("text").isNotBlank()) Text(msg.optString("text"), color = Ink)
                         Text(msg.optLong("created").let { if (it > 0) java.text.SimpleDateFormat("HH:mm", java.util.Locale("ru")).format(java.util.Date(it * 1000)) else "" }, color = Dim, fontSize = 10.sp, modifier = Modifier.align(Alignment.End))
                     }
                 }
@@ -337,6 +363,7 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
         }
         if (chat.optString("type") != "channel" || chat.optLong("owner") == session.internalId) {
             Row(Modifier.fillMaxWidth().background(Panel).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = !uploading, onClick = { filePicker.launch("*/*") }) { Text(if (uploading) "…" else "＋", color = Accent, fontSize = 22.sp) }
                 OutlinedTextField(
                     value = draft, onValueChange = { draft = it }, modifier = Modifier.weight(1f),
                     placeholder = { Text("Сообщение…", color = Dim) }, maxLines = 4,
