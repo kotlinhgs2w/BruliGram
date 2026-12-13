@@ -400,6 +400,8 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     var editTarget by remember { mutableStateOf<JSONObject?>(null) }
     var editText by remember { mutableStateOf("") }
     var replyTo by remember { mutableStateOf<JSONObject?>(null) }
+    var forwardMessage by remember { mutableStateOf<JSONObject?>(null) }
+    var forwardChats by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var showPollDialog by remember { mutableStateOf(false) }
     var pollQuestion by remember { mutableStateOf("") }
     var pollOption1 by remember { mutableStateOf("") }
@@ -408,8 +410,14 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     val context = LocalContext.current
     val chatId = chat.optLong("id")
     var photoBitmaps by remember { mutableStateOf<Map<Long, androidx.compose.ui.graphics.ImageBitmap>>(emptyMap()) }
+    var lastReadId by remember { mutableLongStateOf(0L) }
     suspend fun reload() {
         messages = withContext(Dispatchers.IO) { BruliApi.messages(session, chatId) }
+        val latest = messages.firstOrNull()?.optLong("id") ?: 0L
+        if (latest > lastReadId) {
+            withContext(Dispatchers.IO) { BruliApi.markRead(session, chatId, latest) }
+            lastReadId = latest
+        }
     }
     LaunchedEffect(messages) {
         messages.forEach { msg ->
@@ -548,6 +556,19 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                     TextButton(onClick = { replyTo = target; actionMessage = null }) { Text("Ответить") }
                     TextButton(onClick = {
                         scope.launch {
+                            try { forwardChats = withContext(Dispatchers.IO) { BruliApi.chats(session) }; forwardMessage = target; actionMessage = null }
+                            catch (e: Exception) { error = e.message ?: "Не удалось загрузить чаты" }
+                        }
+                    }) { Text("Переслать") }
+                    TextButton(onClick = {
+                        scope.launch {
+                            try { withContext(Dispatchers.IO) { BruliApi.hideMessage(session, target.optLong("id")) }; reload() }
+                            catch (e: Exception) { error = e.message ?: "Не удалось скрыть сообщение" }
+                            actionMessage = null
+                        }
+                    }) { Text("Удалить у себя", color = Color(0xFFFFA86B)) }
+                    TextButton(onClick = {
+                        scope.launch {
                             try { withContext(Dispatchers.IO) { BruliApi.reactMessage(session, target.optLong("id"), "👍") }; reload() }
                             catch (e: Exception) { error = e.message ?: "Реакция не добавлена" }
                             actionMessage = null
@@ -573,6 +594,27 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                 }
             },
             confirmButton = { TextButton(onClick = { actionMessage = null }) { Text("Закрыть") } }
+        )
+    }
+    if (forwardMessage != null) {
+        AlertDialog(
+            onDismissRequest = { forwardMessage = null },
+            title = { Text("Переслать в чат") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(forwardChats) { targetChat ->
+                        TextButton(onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { BruliApi.forwardMessage(session, forwardMessage!!, targetChat.optLong("id")) }
+                                    forwardMessage = null; reload()
+                                } catch (e: Exception) { error = e.message ?: "Не удалось переслать" }
+                            }
+                        }) { Text(targetChat.optString("title").ifBlank { "Личный чат" }, color = Ink) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { forwardMessage = null }) { Text("Отмена") } }
         )
     }
     if (showPollDialog) {
