@@ -905,7 +905,7 @@ declare v_user bigint:=public.current_bruli_user_id(); v_bidder bigint; v_owner 
 begin
   if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
   select owner,bidder into v_owner,v_bidder from public.names where id=p_id for update;
-  if not found or v_owner<>v_user then raise exception 'Это не твой username'; end if;
+  if not found or v_owner is distinct from v_user then raise exception 'Это не твой username'; end if;
   if v_bidder is not null then raise exception 'Уже есть ставки, отменить нельзя'; end if;
   if p_price is not null and (p_price<1 or p_price>1000000000) then raise exception 'Неверная цена'; end if;
   if p_auction_hours is not null and (p_auction_hours<1 or p_auction_hours>168) then raise exception 'Аукцион: от 1 до 168 часов'; end if;
@@ -922,7 +922,7 @@ as $$
 declare v_user bigint:=public.current_bruli_user_id(); v_owner bigint; v_price bigint;
 begin
   select owner,price into v_owner,v_price from public.names where id=p_id;
-  if not found or v_owner<>v_user or v_price is not null then raise exception 'Сначала сними username с продажи'; end if;
+  if not found or v_owner is distinct from v_user or v_price is not null then raise exception 'Сначала сними username с продажи'; end if;
   update public.names set active=case when p_on then 1 else 0 end where id=p_id;
 end
 $$;
