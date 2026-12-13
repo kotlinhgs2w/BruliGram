@@ -112,6 +112,10 @@ object BruliApi {
     private fun post(table: String, session: BgSession, payload: JSONObject): List<JSONObject> =
         rows(execute(url(table, listOf("select" to "*")), "POST", payload, session.accessToken, "return=representation"))
 
+    fun touchPresence(session: BgSession) {
+        rpc(session, "touch_bruligram_presence", JSONObject())
+    }
+
     fun profile(session: BgSession): JSONObject? {
         val result = rows(execute(
             url("users", listOf("supabase_uid" to "eq.${session.userId}", "select" to "id,login,name,bio,avatar,stars,verified,email,supabase_uid")),
