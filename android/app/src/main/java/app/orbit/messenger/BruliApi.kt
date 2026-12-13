@@ -386,6 +386,13 @@ object BruliApi {
             .put("p_note", note.take(128)).put("p_anonymous", anonymous))
     }
 
+    fun transferGift(session: BgSession, giftId: Long, targetUsername: String) {
+        val username = targetUsername.removePrefix("@").trim().lowercase()
+        val target = get("users", session, "login" to "eq.$username", "select" to "id").firstOrNull()
+            ?: throw IOException("Пользователь не найден")
+        rpc(session, "transfer_gift", JSONObject().put("p_gift_id", giftId).put("p_target_user_id", target.optLong("id")))
+    }
+
     fun convertGift(session: BgSession, giftId: Long) {
         rpc(session, "convert_regular_gift", JSONObject().put("p_gift_id", giftId))
     }
