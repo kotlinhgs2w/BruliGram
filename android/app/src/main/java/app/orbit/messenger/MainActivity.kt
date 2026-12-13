@@ -700,6 +700,7 @@ private fun SearchScreen(session: BgSession, onOpen: (JSONObject) -> Unit) {
     var query by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("Люди") }
     var results by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var selectedUser by remember { mutableStateOf<JSONObject?>(null) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -729,7 +730,11 @@ private fun SearchScreen(session: BgSession, onOpen: (JSONObject) -> Unit) {
             items(results) { result ->
                 Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(if (mode == "Люди") result.optString("name") else result.optString("title"), color = Ink, fontWeight = FontWeight.SemiBold)
+                        if (mode == "Люди") {
+                            TextButton(onClick = { selectedUser = result }, contentPadding = PaddingValues(0.dp)) {
+                                Text(result.optString("name"), color = Ink, fontWeight = FontWeight.SemiBold)
+                            }
+                        } else Text(result.optString("title"), color = Ink, fontWeight = FontWeight.SemiBold)
                         Text(if (mode == "Люди") "@${result.optString("login")}" else "@${result.optString("username")} · канал", color = Dim, fontSize = 12.sp)
                     }
                     TextButton(onClick = {
@@ -746,6 +751,29 @@ private fun SearchScreen(session: BgSession, onOpen: (JSONObject) -> Unit) {
                 }
             }
         }
+    }
+    if (selectedUser != null) {
+        AlertDialog(
+            onDismissRequest = { selectedUser = null },
+            title = { Text(selectedUser?.optString("name") ?: "Профиль") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("@${selectedUser?.optString("login")}", color = Accent)
+                    if (selectedUser?.optInt("verified") == 1) Text("✓ Подтверждённый профиль", color = Color(0xFF76D6A5))
+                    Text(selectedUser?.optString("bio").orEmpty().ifBlank { "Пользователь BruliGram" }, color = Dim)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val user = selectedUser!!
+                    scope.launch {
+                        try { onOpen(withContext(Dispatchers.IO) { BruliApi.openPrivate(session, user.optLong("id")) }); selectedUser = null }
+                        catch (e: Exception) { error = e.message ?: "Не удалось открыть чат" }
+                    }
+                }) { Text("Написать") }
+            },
+            dismissButton = { TextButton(onClick = { selectedUser = null }) { Text("Закрыть") } }
+        )
     }
 }
 
