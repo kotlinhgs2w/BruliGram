@@ -445,6 +445,9 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var playingMessageId by remember { mutableLongStateOf(0L) }
     var actionMessage by remember { mutableStateOf<JSONObject?>(null) }
+    var showMembers by remember { mutableStateOf(false) }
+    var chatMembers by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var memberQuery by remember { mutableStateOf("") }
     var editTarget by remember { mutableStateOf<JSONObject?>(null) }
     var editText by remember { mutableStateOf("") }
     var replyTo by remember { mutableStateOf<JSONObject?>(null) }
@@ -597,9 +600,17 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("‹", color = Accent, fontSize = 30.sp, modifier = Modifier.clickable { onBack() }.padding(end = 12.dp))
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(chat.optString("title").ifBlank { "Чат" }, color = Ink, fontWeight = FontWeight.Bold)
                 Text(chat.optString("type").let { if (it == "channel") "Канал" else if (it == "group") "Группа" else "Личный чат" }, color = Dim, fontSize = 11.sp)
+            }
+            if (chat.optString("type") == "group" || chat.optString("type") == "channel") {
+                TextButton(onClick = {
+                    scope.launch {
+                        try { chatMembers = withContext(Dispatchers.IO) { BruliApi.chatMembers(session, chatId) }; showMembers = true }
+                        catch (e: Exception) { error = e.message ?: "Не удалось загрузить участников" }
+                    }
+                }) { Text("👥", color = Accent) }
             }
         }
         if (loading) CircularProgressIndicator(color = Accent, modifier = Modifier.padding(20.dp))
@@ -703,6 +714,65 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                 }
             }
         }
+    }
+    if (showMembers) {
+        val canManage = chat.optLong("owner") == session.internalId || chat.optString("_role") in listOf("owner","admin")
+        AlertDialog(
+            onDismissRequest = { showMembers = false },
+            title = { Text("Участники · ${chatMembers.size}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (canManage) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(value = memberQuery, onValueChange = { memberQuery = it.lowercase().removePrefix("@").filter { ch -> ch.isLetterOrDigit() || ch == '_' }.take(32) }, modifier = Modifier.weight(1f), label = { Text("Username") }, singleLine = true)
+                            TextButton(enabled = memberQuery.length >= 3, onClick = {
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) { BruliApi.addChatMember(session, chatId, memberQuery) }
+                                        chatMembers = withContext(Dispatchers.IO) { BruliApi.chatMembers(session, chatId) }
+                                        memberQuery = ""
+                                    } catch (e: Exception) { error = e.message ?: "Не удалось добавить участника" }
+                                }
+                            }) { Text("＋", color = Accent) }
+                        }
+                    }
+                    LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(chatMembers) { member ->
+                            val user = member.optJSONObject("users")
+                            val userId = member.optLong("user_id")
+                            val role = member.optString("role")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(user?.optString("name") ?: "Пользователь", color = Ink, fontWeight = FontWeight.SemiBold)
+                                    Text("@${user?.optString("login")} · $role", color = Dim, fontSize = 11.sp)
+                                }
+                                if (chat.optLong("owner") == session.internalId && userId != chat.optLong("owner")) {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) { BruliApi.setChatMemberRole(session, chatId, userId, if (role == "admin") "member" else "admin") }
+                                                chatMembers = withContext(Dispatchers.IO) { BruliApi.chatMembers(session, chatId) }
+                                            } catch (e: Exception) { error = e.message ?: "Не удалось изменить роль" }
+                                        }
+                                    }) { Text(if (role == "admin") "Снять админа" else "Админ", color = Accent, fontSize = 10.sp) }
+                                }
+                                if (canManage && userId != chat.optLong("owner")) {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) { BruliApi.removeChatMember(session, chatId, userId) }
+                                                chatMembers = withContext(Dispatchers.IO) { BruliApi.chatMembers(session, chatId) }
+                                            } catch (e: Exception) { error = e.message ?: "Не удалось удалить участника" }
+                                        }
+                                    }) { Text("×", color = Color(0xFFFF7185)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showMembers = false }) { Text("Закрыть") } }
+        )
     }
     if (actionMessage != null) {
         val target = actionMessage!!
