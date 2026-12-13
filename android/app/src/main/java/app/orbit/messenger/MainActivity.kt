@@ -316,6 +316,10 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     var editTarget by remember { mutableStateOf<JSONObject?>(null) }
     var editText by remember { mutableStateOf("") }
     var replyTo by remember { mutableStateOf<JSONObject?>(null) }
+    var showPollDialog by remember { mutableStateOf(false) }
+    var pollQuestion by remember { mutableStateOf("") }
+    var pollOption1 by remember { mutableStateOf("") }
+    var pollOption2 by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val chatId = chat.optLong("id")
@@ -367,6 +371,23 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                             Text("📎 ${file?.optString("name")?.ifBlank { "Вложение" } ?: "Вложение"}", color = Accent)
                         }
                         if (msg.optString("text").isNotBlank()) Text(msg.optString("text"), color = Ink)
+                        if (msg.optString("kind") == "poll") {
+                            val options = try { JSONObject(msg.optString("extra", "{}")).optJSONArray("options") ?: JSONArray() } catch (_: Exception) { JSONArray() }
+                            val votes = msg.optJSONArray("votes") ?: JSONArray()
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("📊 ОПРОС", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                for (index in 0 until options.length()) {
+                                    val count = (0 until votes.length()).count { votes.optJSONObject(it)?.optInt("option", -1) == index }
+                                    val mineVote = (0 until votes.length()).any { votes.optJSONObject(it)?.optLong("user_id") == session.internalId && votes.optJSONObject(it)?.optInt("option") == index }
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            try { withContext(Dispatchers.IO) { BruliApi.votePoll(session, msg.optLong("id"), index) }; reload() }
+                                            catch (e: Exception) { error = e.message ?: "Не удалось проголосовать" }
+                                        }
+                                    }) { Text((if (mineVote) "✓ " else "") + options.optString(index) + " · " + count, color = if (mineVote) Accent else Ink) }
+                                }
+                            }
+                        }
                         val reactions = msg.optJSONArray("reactions")
                         if (reactions != null && reactions.length() > 0) {
                             val labels = (0 until reactions.length()).mapNotNull { reactions.optJSONObject(it)?.optString("emoji") }.joinToString(" ")
@@ -392,6 +413,7 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(enabled = !uploading, onClick = { filePicker.launch("*/*") }) { Text(if (uploading) "…" else "＋", color = Accent, fontSize = 22.sp) }
+                    TextButton(onClick = { showPollDialog = true }) { Text("▤", color = Accent) }
                     OutlinedTextField(
                         value = draft, onValueChange = { draft = it }, modifier = Modifier.weight(1f),
                         placeholder = { Text("Сообщение…", color = Dim) }, maxLines = 4,
@@ -446,6 +468,30 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                 }
             },
             confirmButton = { TextButton(onClick = { actionMessage = null }) { Text("Закрыть") } }
+        )
+    }
+    if (showPollDialog) {
+        AlertDialog(
+            onDismissRequest = { showPollDialog = false },
+            title = { Text("Новый опрос") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = pollQuestion, onValueChange = { pollQuestion = it }, label = { Text("Вопрос") })
+                    OutlinedTextField(value = pollOption1, onValueChange = { pollOption1 = it }, label = { Text("Вариант 1") })
+                    OutlinedTextField(value = pollOption2, onValueChange = { pollOption2 = it }, label = { Text("Вариант 2") })
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = pollQuestion.isNotBlank() && pollOption1.isNotBlank() && pollOption2.isNotBlank(), onClick = {
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { BruliApi.sendPoll(session, chatId, pollQuestion, listOf(pollOption1, pollOption2)) }
+                            pollQuestion = ""; pollOption1 = ""; pollOption2 = ""; showPollDialog = false; reload()
+                        } catch (e: Exception) { error = e.message ?: "Не удалось создать опрос" }
+                    }
+                }) { Text("Опубликовать") }
+            },
+            dismissButton = { TextButton(onClick = { showPollDialog = false }) { Text("Отмена") } }
         )
     }
     if (editTarget != null) {
