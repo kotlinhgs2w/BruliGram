@@ -565,6 +565,15 @@ private fun ProfileScreen(session: BgSession, profile: JSONObject?, onProfile: (
         BgField(name, { name = it }, "Имя")
         BgField(bio, { bio = it }, "О себе")
         Text("Баланс: ${profile?.optLong("stars", 0L) ?: 0L} Брюли", color = Color(0xFFFFD36E))
+        OutlinedButton(onClick = {
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { BruliApi.claimDaily(session) }
+                    onProfile(withContext(Dispatchers.IO) { BruliApi.profile(session) })
+                    status = "Получено 500 Брюли"
+                } catch (e: Exception) { status = e.message ?: "Бонус пока недоступен" }
+            }
+        }) { Text("Забрать ежедневные 500 Брюли", color = Accent) }
         Button(onClick = {
             scope.launch {
                 try {
