@@ -369,16 +369,16 @@ private fun NftScreen(session: BgSession, refresh: Int) {
                     GiftArtwork(art, Modifier.size(92.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        val title = if (mode == "Магазин") gift.optString("title") else "NFT #\${gift.optLong("serial")}"
+                        val title = if (mode == "Магазин") gift.optString("title") else "NFT #${gift.optLong("serial")}"
                         Text(title, color = Ink, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (mode == "Магазин") "Тираж: \${gift.optLong("supply")} · Модель \${gift.optInt("model") + 1}"
-                            else "\${gift.optString("rarity", "Коллекционный")} · \${gift.optString("kind")}",
+                            if (mode == "Магазин") "Тираж: ${gift.optLong("supply")} · Модель ${gift.optInt("model") + 1}"
+                            else "${gift.optString("rarity", "Коллекционный")} · ${gift.optString("kind")}",
                             color = Dim, fontSize = 11.sp
                         )
                         when (mode) {
                             "Магазин" -> {
-                                Text("\${gift.optLong("nft_price")} Брюли", color = Color(0xFFFFD36E), fontWeight = FontWeight.Bold)
+                                Text("${gift.optLong("nft_price")} Брюли", color = Color(0xFFFFD36E), fontWeight = FontWeight.Bold)
                                 TextButton(enabled = !busy, onClick = {
                                     scope.launch {
                                         busy = true
@@ -389,7 +389,7 @@ private fun NftScreen(session: BgSession, refresh: Int) {
                                 }) { Text("Купить NFT", color = Accent) }
                             }
                             "Маркет" -> {
-                                Text("\${gift.optLong("price")} Брюли", color = Color(0xFFFFD36E), fontWeight = FontWeight.Bold)
+                                Text("${gift.optLong("price")} Брюли", color = Color(0xFFFFD36E), fontWeight = FontWeight.Bold)
                                 TextButton(enabled = !busy, onClick = {
                                     scope.launch {
                                         busy = true
