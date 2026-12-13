@@ -21,7 +21,7 @@ class PostgresSqlTranslationTests(unittest.TestCase):
         sql = PostgresConnection._translate(
             "SELECT id FROM messages WHERE json_extract(extra,'$.gift_id')=?"
         )
-        self.assertIn("json_extract(extra, '$.gift_id')=%s", sql)
+        self.assertIn("json_extract(extra, '$.gift_id')::bigint=%s", sql)
 
 
 if __name__ == "__main__":
