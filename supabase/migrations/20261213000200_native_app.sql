@@ -346,6 +346,22 @@ drop policy if exists bruli_storage_delete on storage.objects;
 create policy bruli_storage_delete on storage.objects for delete to authenticated
 using (bucket_id='bruligram-media' and (storage.foldername(name))[1]=public.current_bruli_user_id()::text);
 
+-- SQLite allows regular non-collectible gifts to have no serial number.
+alter table public.gifts alter column serial drop not null;
+
+do $migrate$
+begin
+  if not exists (select 1 from pg_constraint where conname='messages_file_id_fkey' and conrelid='public.messages'::regclass) then
+    alter table public.messages add constraint messages_file_id_fkey
+      foreign key(file_id) references public.files(id) on delete set null;
+  end if;
+  if not exists (select 1 from pg_constraint where conname='messages_reply_to_fkey' and conrelid='public.messages'::regclass) then
+    alter table public.messages add constraint messages_reply_to_fkey
+      foreign key(reply_to) references public.messages(id) on delete set null;
+  end if;
+end
+$migrate$;
+
 -- The official shop catalogue is data, not a client-controlled price list.
 create table if not exists public.gift_catalog (
   kind text primary key,
