@@ -311,9 +311,17 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     var draft by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
+    var uploading by remember { mutableStateOf(false) }
+    var actionMessage by remember { mutableStateOf<JSONObject?>(null) }
+    var editTarget by remember { mutableStateOf<JSONObject?>(null) }
+    var editText by remember { mutableStateOf("") }
+    var replyTo by remember { mutableStateOf<JSONObject?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var uploading by remember { mutableStateOf(false) }
+    val chatId = chat.optLong("id")
+    suspend fun reload() {
+        messages = withContext(Dispatchers.IO) { BruliApi.messages(session, chatId) }
+    }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) scope.launch {
             uploading = true
@@ -324,16 +332,12 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                 }
                 val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
                 val fileId = withContext(Dispatchers.IO) { BruliApi.uploadFile(session, bytes, "BruliGram-${System.currentTimeMillis()}", mime) }
-                withContext(Dispatchers.IO) { BruliApi.sendFileMessage(session, chat.optLong("id"), fileId, mime) }
+                withContext(Dispatchers.IO) { BruliApi.sendFileMessage(session, chatId, fileId, mime) }
                 reload()
                 error = ""
             } catch (e: Exception) { error = e.message ?: "Не удалось отправить файл" }
             finally { uploading = false }
         }
-    }
-    val chatId = chat.optLong("id")
-    suspend fun reload() {
-        messages = withContext(Dispatchers.IO) { BruliApi.messages(session, chatId) }
     }
     LaunchedEffect(chatId) {
         while (true) {
@@ -357,35 +361,108 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                 val mine = msg.optLong("sender") == session.internalId
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                     Column(Modifier.widthIn(max = 300.dp).background(if (mine) Mine else Panel, RoundedCornerShape(16.dp)).padding(11.dp)) {
+                        if (msg.optLong("reply_to") > 0) Text("↪ Ответ на сообщение #${msg.optLong("reply_to")}", color = Accent, fontSize = 11.sp)
                         if (msg.optLong("file_id") > 0) {
                             val file = msg.optJSONObject("files")
                             Text("📎 ${file?.optString("name")?.ifBlank { "Вложение" } ?: "Вложение"}", color = Accent)
                         }
                         if (msg.optString("text").isNotBlank()) Text(msg.optString("text"), color = Ink)
-                        Text(msg.optLong("created").let { if (it > 0) java.text.SimpleDateFormat("HH:mm", java.util.Locale("ru")).format(java.util.Date(it * 1000)) else "" }, color = Dim, fontSize = 10.sp, modifier = Modifier.align(Alignment.End))
+                        val reactions = msg.optJSONArray("reactions")
+                        if (reactions != null && reactions.length() > 0) {
+                            val labels = (0 until reactions.length()).mapNotNull { reactions.optJSONObject(it)?.optString("emoji") }.joinToString(" ")
+                            Text(labels, color = Color(0xFFFFD36E), fontSize = 13.sp)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(msg.optLong("created").let { if (it > 0) java.text.SimpleDateFormat("HH:mm", java.util.Locale("ru")).format(java.util.Date(it * 1000)) else "" }, color = Dim, fontSize = 10.sp)
+                            if (msg.optInt("pinned") == 1) Text("  📌", fontSize = 10.sp)
+                            Spacer(Modifier.width(6.dp))
+                            TextButton(onClick = { actionMessage = msg }, contentPadding = PaddingValues(0.dp)) { Text("⋯", color = Dim) }
+                        }
                     }
                 }
             }
         }
         if (chat.optString("type") != "channel" || chat.optLong("owner") == session.internalId) {
-            Row(Modifier.fillMaxWidth().background(Panel).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = !uploading, onClick = { filePicker.launch("*/*") }) { Text(if (uploading) "…" else "＋", color = Accent, fontSize = 22.sp) }
-                OutlinedTextField(
-                    value = draft, onValueChange = { draft = it }, modifier = Modifier.weight(1f),
-                    placeholder = { Text("Сообщение…", color = Dim) }, maxLines = 4,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, unfocusedBorderColor = Soft, focusedTextColor = Ink, unfocusedTextColor = Ink)
-                )
-                TextButton(onClick = {
-                    val text = draft.trim()
-                    if (text.isNotEmpty()) scope.launch {
-                        try {
-                            withContext(Dispatchers.IO) { BruliApi.sendMessage(session, chatId, text) }
-                            draft = ""; reload()
-                        } catch (e: Exception) { error = e.message ?: "Не отправлено" }
+            Column(Modifier.fillMaxWidth().background(Panel).padding(8.dp)) {
+                if (replyTo != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Ответ: ${replyTo?.optString("text")?.take(50)}", color = Accent, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { replyTo = null }) { Text("×", color = Dim) }
                     }
-                }) { Text("➤", color = Accent, fontSize = 22.sp) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(enabled = !uploading, onClick = { filePicker.launch("*/*") }) { Text(if (uploading) "…" else "＋", color = Accent, fontSize = 22.sp) }
+                    OutlinedTextField(
+                        value = draft, onValueChange = { draft = it }, modifier = Modifier.weight(1f),
+                        placeholder = { Text("Сообщение…", color = Dim) }, maxLines = 4,
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, unfocusedBorderColor = Soft, focusedTextColor = Ink, unfocusedTextColor = Ink)
+                    )
+                    TextButton(onClick = {
+                        val text = draft.trim()
+                        if (text.isNotEmpty()) scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { BruliApi.sendMessage(session, chatId, text, replyTo?.optLong("id")) }
+                                draft = ""; replyTo = null; reload()
+                            } catch (e: Exception) { error = e.message ?: "Не отправлено" }
+                        }
+                    }) { Text("➤", color = Accent, fontSize = 22.sp) }
+                }
             }
         }
+    }
+    if (actionMessage != null) {
+        val target = actionMessage!!
+        val mine = target.optLong("sender") == session.internalId
+        AlertDialog(
+            onDismissRequest = { actionMessage = null },
+            title = { Text("Действия с сообщением") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { replyTo = target; actionMessage = null }) { Text("Ответить") }
+                    TextButton(onClick = {
+                        scope.launch {
+                            try { withContext(Dispatchers.IO) { BruliApi.reactMessage(session, target.optLong("id"), "👍") }; reload() }
+                            catch (e: Exception) { error = e.message ?: "Реакция не добавлена" }
+                            actionMessage = null
+                        }
+                    }) { Text("Поставить 👍") }
+                    if (mine) TextButton(onClick = { editTarget = target; editText = target.optString("text"); actionMessage = null }) { Text("Изменить") }
+                    if (mine || chat.optLong("owner") == session.internalId) {
+                        TextButton(onClick = {
+                            scope.launch {
+                                try { withContext(Dispatchers.IO) { BruliApi.pinMessage(session, target.optLong("id"), target.optInt("pinned") != 1) }; reload() }
+                                catch (e: Exception) { error = e.message ?: "Не удалось закрепить" }
+                                actionMessage = null
+                            }
+                        }) { Text(if (target.optInt("pinned") == 1) "Открепить" else "Закрепить") }
+                    }
+                    if (mine || chat.optLong("owner") == session.internalId) TextButton(onClick = {
+                        scope.launch {
+                            try { withContext(Dispatchers.IO) { BruliApi.deleteMessage(session, target.optLong("id")) }; reload() }
+                            catch (e: Exception) { error = e.message ?: "Не удалось удалить" }
+                            actionMessage = null
+                        }
+                    }) { Text("Удалить", color = Color(0xFFFF7185)) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { actionMessage = null }) { Text("Закрыть") } }
+        )
+    }
+    if (editTarget != null) {
+        AlertDialog(
+            onDismissRequest = { editTarget = null },
+            title = { Text("Изменить сообщение") },
+            text = { OutlinedTextField(value = editText, onValueChange = { editText = it }, minLines = 2, maxLines = 5) },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        try { withContext(Dispatchers.IO) { BruliApi.editMessage(session, editTarget!!.optLong("id"), editText) }; reload(); editTarget = null }
+                        catch (e: Exception) { error = e.message ?: "Не удалось изменить" }
+                    }
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { editTarget = null }) { Text("Отмена") } }
+        )
     }
 }
 
