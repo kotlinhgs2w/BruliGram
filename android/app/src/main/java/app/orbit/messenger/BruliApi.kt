@@ -80,6 +80,9 @@ object BruliApi {
     fun signIn(email: String, password: String): BgSession =
         session(auth("token?grant_type=password", JSONObject().put("email", email).put("password", password)))
 
+    fun restoreSession(refreshToken: String): BgSession =
+        session(auth("token?grant_type=refresh_token", JSONObject().put("refresh_token", refreshToken)))
+
     private fun session(data: JSONObject): BgSession {
         val token = data.optString("access_token")
         val user = data.optJSONObject("user") ?: throw IOException("Supabase не вернул пользователя")
