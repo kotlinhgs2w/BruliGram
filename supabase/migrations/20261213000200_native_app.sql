@@ -1106,3 +1106,14 @@ revoke all on function public.send_regular_gift(bigint,text,text,boolean) from p
 revoke all on function public.convert_regular_gift(bigint) from public;
 grant execute on function public.send_regular_gift(bigint,text,text,boolean) to authenticated;
 grant execute on function public.convert_regular_gift(bigint) to authenticated;
+
+create or replace function public.touch_bruligram_presence()
+returns void language plpgsql security definer set search_path=public
+as $$
+begin
+  update public.users set last_seen=extract(epoch from now())::bigint
+  where id=public.current_bruli_user_id();
+end
+$$;
+revoke all on function public.touch_bruligram_presence() from public;
+grant execute on function public.touch_bruligram_presence() to authenticated;
