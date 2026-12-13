@@ -1,0 +1,187 @@
+package app.orbit.messenger
+
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+data class BgSession(
+    val accessToken: String,
+    val refreshToken: String,
+    val userId: String,
+    val internalId: Long
+)
+
+object BruliApi {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+    private val jsonType = "application/json; charset=utf-8".toMediaType()
+    private val baseUrl get() = BuildConfig.SUPABASE_URL.trimEnd('/')
+    private val apiKey get() = BuildConfig.SUPABASE_PUBLISHABLE_KEY
+
+    private fun checkConfig() {
+        if (baseUrl.isBlank() || apiKey.isBlank()) {
+            throw IOException("Не задан публичный ключ Supabase. Он будет добавлен в конфигурацию сборки BruliGram.")
+        }
+    }
+
+    private fun execute(
+        url: String,
+        method: String,
+        payload: JSONObject? = null,
+        token: String? = null,
+        prefer: String? = null
+    ): String {
+        checkConfig()
+        val builder = Request.Builder().url(url)
+            .header("apikey", apiKey)
+            .header("Accept", "application/json")
+        if (token != null) builder.header("Authorization", "Bearer $token")
+        if (prefer != null) builder.header("Prefer", prefer)
+        val body = payload?.toString()?.toRequestBody(jsonType)
+        when (method) {
+            "POST" -> builder.post(body ?: "{}".toRequestBody(jsonType))
+            "PATCH" -> builder.patch(body ?: "{}".toRequestBody(jsonType))
+            "DELETE" -> builder.delete(body)
+            else -> builder.get()
+        }
+        http.newCall(builder.build()).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val detail = try { JSONObject(text).optString("message").ifBlank { JSONObject(text).optString("msg") } } catch (_: Exception) { text }
+                throw IOException(detail.ifBlank { "Supabase вернул ошибку ${response.code}" })
+            }
+            return text
+        }
+    }
+
+    private fun auth(path: String, payload: JSONObject): JSONObject =
+        JSONObject(execute("$baseUrl/auth/v1/$path", "POST", payload))
+
+    fun signUp(email: String, password: String, username: String): BgSession {
+        require(username.matches(Regex("^[a-z][a-z0-9_]{2,31}$"))) {
+            "Username: 3–32 символа, латиница, цифры и _, первый символ — буква."
+        }
+        val payload = JSONObject()
+            .put("email", email)
+            .put("password", password)
+            .put("data", JSONObject().put("login", username).put("name", username))
+        return session(auth("signup", payload))
+    }
+
+    fun signIn(email: String, password: String): BgSession =
+        session(auth("token?grant_type=password", JSONObject().put("email", email).put("password", password)))
+
+    private fun session(data: JSONObject): BgSession {
+        val token = data.optString("access_token")
+        val user = data.optJSONObject("user") ?: throw IOException("Supabase не вернул пользователя")
+        if (token.isBlank()) throw IOException("Аккаунт создан. Если подтверждение почты включено, отключи Confirm email в Supabase и войди снова.")
+        val userId = user.optString("id")
+        val temporary = BgSession(token, data.optString("refresh_token"), userId, -1L)
+        val profile = profile(temporary)
+        val id = profile?.optLong("id", -1L) ?: -1L
+        if (id <= 0) throw IOException("Аккаунт Auth создан, но профиль BruliGram не найден. Примени миграцию native_app и повтори вход.")
+        return temporary.copy(internalId = id)
+    }
+
+    private fun url(table: String, params: List<Pair<String, String>>): String {
+        val builder = "$baseUrl/rest/v1/$table".toHttpUrl().newBuilder()
+        params.forEach { (key, value) -> builder.addQueryParameter(key, value) }
+        return builder.build().toString()
+    }
+
+    private fun rows(text: String): List<JSONObject> {
+        val array = JSONArray(text)
+        return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+    }
+
+    private fun get(table: String, session: BgSession, vararg params: Pair<String, String>): List<JSONObject> =
+        rows(execute(url(table, params.toList()), "GET", token = session.accessToken))
+
+    private fun post(table: String, session: BgSession, payload: JSONObject): List<JSONObject> =
+        rows(execute(url(table, listOf("select" to "*")), "POST", payload, session.accessToken, "return=representation"))
+
+    fun profile(session: BgSession): JSONObject? {
+        val result = rows(execute(
+            url("users", listOf("supabase_uid" to "eq.${session.userId}", "select" to "id,login,name,bio,avatar,stars,verified,email,supabase_uid")),
+            "GET", token = session.accessToken
+        )).firstOrNull() ?: return null
+        val id = result.optLong("id")
+        val roles = get("admin_roles", session, "user_id" to "eq.$id", "select" to "role")
+        result.put("admin_role", roles.firstOrNull()?.optString("role").orEmpty())
+        return result
+    }
+
+    fun chats(session: BgSession): List<JSONObject> {
+        val rows = get(
+            "members", session,
+            "user_id" to "eq.${session.internalId}",
+            "select" to "chat_id,role,pinned,muted,archived,chats(id,type,title,about,avatar,owner,username,created)",
+            "order" to "chat_id.desc"
+        )
+        return rows.mapNotNull { it.optJSONObject("chats") }
+    }
+
+    fun messages(session: BgSession, chatId: Long): List<JSONObject> =
+        get("messages", session, "chat_id" to "eq.$chatId", "select" to "id,chat_id,sender,kind,text,file_id,reply_to,fwd,edited,created,pinned,extra", "order" to "id.desc", "limit" to "100")
+
+    fun sendMessage(session: BgSession, chatId: Long, text: String) {
+        post("messages", session, JSONObject()
+            .put("chat_id", chatId).put("sender", session.internalId)
+            .put("kind", "text").put("text", text).put("created", System.currentTimeMillis() / 1000)
+            .put("extra", "{}"))
+    }
+
+    fun searchUsers(session: BgSession, query: String): List<JSONObject> {
+        val q = query.removePrefix("@").trim()
+        if (q.length < 2) return emptyList()
+        return get(
+            "users", session,
+            "select" to "id,login,name,bio,avatar,verified",
+            "or" to "(login.ilike.*$q*,name.ilike.*$q*)",
+            "limit" to "30",
+            "order" to "login.asc"
+        ).filter { it.optLong("id") != session.internalId }
+    }
+
+    fun openPrivate(session: BgSession, otherUserId: Long): JSONObject {
+        val response = execute(
+            url("rpc/open_private_chat", emptyList()), "POST",
+            JSONObject().put("p_other_user_id", otherUserId), session.accessToken
+        )
+        val id = try { JSONObject(response).optLong("open_private_chat") } catch (_: Exception) { response.trim().trim('"').toLongOrNull() ?: -1L }
+        if (id <= 0) throw IOException("Не удалось создать личный чат")
+        return JSONObject().put("id", id).put("type", "private").put("title", "Личный чат")
+    }
+
+    fun updateProfile(session: BgSession, name: String, bio: String): JSONObject {
+        execute(
+            url("users", listOf("id" to "eq.${session.internalId}", "select" to "*")),
+            "PATCH", JSONObject().put("name", name.take(64)).put("bio", bio.take(500)),
+            session.accessToken, "return=representation"
+        )
+        return profile(session) ?: throw IOException("Профиль не найден")
+    }
+
+    fun collection(session: BgSession): List<JSONObject> =
+        get("gifts", session, "owner" to "eq.${session.internalId}", "select" to "*", "order" to "id.desc")
+
+    fun market(session: BgSession): List<JSONObject> =
+        get("gifts", session, "price" to "gt.0", "select" to "*", "order" to "id.desc", "limit" to "100")
+
+    fun shop(session: BgSession): List<JSONObject> = emptyList()
+
+    fun adminUsers(session: BgSession, query: String): List<JSONObject> {
+        val q = query.trim()
+        if (q.length < 2) return emptyList()
+        return get("users", session, "select" to "id,login,name,stars,verified", "or" to "(login.ilike.*$q*,name.ilike.*$q*)", "limit" to "50")
+    }
+}
