@@ -36,6 +36,7 @@ jobs:
           --health-retries 5
     env:
       TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/bruligram
+      SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -80,7 +81,7 @@ jobs:
         with:
           gradle-version: "8.7"
       - name: Build debug APK
-        run: gradle --no-daemon -p android assembleDebug
+        run: gradle --no-daemon -p android assembleDebug -PSUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
