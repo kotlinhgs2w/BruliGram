@@ -278,6 +278,25 @@ object BruliApi {
         return profile(session) ?: throw IOException("Профиль не найден")
     }
 
+    fun stories(session: BgSession): List<JSONObject> =
+        get("stories", session, "created" to "gt.${System.currentTimeMillis() / 1000 - 86400}",
+            "select" to "id,user_id,file_id,caption,created,users(name,login),files(name,mime,size)",
+            "order" to "created.desc", "limit" to "100")
+
+    fun addStory(session: BgSession, fileId: Long, caption: String) {
+        post("stories", session, JSONObject().put("user_id", session.internalId)
+            .put("file_id", fileId).put("caption", caption.take(300))
+            .put("created", System.currentTimeMillis() / 1000))
+    }
+
+    fun viewStory(session: BgSession, storyId: Long) {
+        post("story_views", session, JSONObject().put("story_id", storyId).put("user_id", session.internalId))
+    }
+
+    fun deleteStory(session: BgSession, storyId: Long) {
+        execute(url("stories", listOf("id" to "eq.$storyId")), "DELETE", token = session.accessToken)
+    }
+
     fun collection(session: BgSession): List<JSONObject> =
         get("gifts", session, "owner" to "eq.${session.internalId}", "select" to "*", "order" to "id.desc")
 
