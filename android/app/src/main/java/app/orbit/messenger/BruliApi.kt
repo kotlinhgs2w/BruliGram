@@ -134,7 +134,7 @@ object BruliApi {
     }
 
     fun messages(session: BgSession, chatId: Long): List<JSONObject> =
-        get("messages", session, "chat_id" to "eq.$chatId", "select" to "id,chat_id,sender,kind,text,file_id,reply_to,fwd,edited,created,pinned,extra", "order" to "id.desc", "limit" to "100")
+        get("messages", session, "chat_id" to "eq.$chatId", "select" to "id,chat_id,sender,kind,text,file_id,reply_to,fwd,edited,created,pinned,extra,files(name,mime,size)", "order" to "id.desc", "limit" to "100")
 
     fun createChat(session: BgSession, type: String, title: String, about: String, username: String?): JSONObject {
         require(type == "group" || type == "channel") { "Неверный тип чата" }
@@ -171,6 +171,41 @@ object BruliApi {
         post("messages", session, JSONObject()
             .put("chat_id", chatId).put("sender", session.internalId)
             .put("kind", "text").put("text", text).put("created", System.currentTimeMillis() / 1000)
+            .put("extra", "{}"))
+    }
+
+    fun uploadFile(session: BgSession, bytes: ByteArray, name: String, mime: String): Long {
+        require(bytes.isNotEmpty() && bytes.size <= 25 * 1024 * 1024) { "Файл должен быть от 1 байта до 25 МБ" }
+        val objectName = java.util.UUID.randomUUID().toString().replace("-", "")
+        val objectPath = "${session.internalId}/$objectName"
+        val request = Request.Builder()
+            .url("$baseUrl/storage/v1/object/bruligram-media/$objectPath")
+            .header("apikey", apiKey)
+            .header("Authorization", "Bearer ${session.accessToken}")
+            .header("Content-Type", mime)
+            .post(bytes.toRequestBody(mime.toMediaType()))
+            .build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Не удалось загрузить файл в Supabase Storage: ${response.code}")
+        }
+        val row = post("files", session, JSONObject()
+            .put("owner", session.internalId).put("name", name.take(128))
+            .put("mime", mime).put("size", bytes.size).put("path", objectPath)).firstOrNull()
+            ?: throw IOException("Файл загружен, но запись не создана")
+        return row.optLong("id")
+    }
+
+    fun sendFileMessage(session: BgSession, chatId: Long, fileId: Long, mime: String, caption: String = "") {
+        val kind = when {
+            mime.startsWith("image/") -> "photo"
+            mime.startsWith("video/") -> "video"
+            mime.startsWith("audio/") -> "voice"
+            else -> "file"
+        }
+        post("messages", session, JSONObject()
+            .put("chat_id", chatId).put("sender", session.internalId)
+            .put("kind", kind).put("text", caption.take(4096))
+            .put("file_id", fileId).put("created", System.currentTimeMillis() / 1000)
             .put("extra", "{}"))
     }
 
