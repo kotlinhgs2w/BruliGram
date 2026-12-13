@@ -334,8 +334,12 @@ private fun NftScreen(session: BgSession, refresh: Int) {
     var mode by remember { mutableStateOf("Коллекция") }
     var gifts by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    var sellGift by remember { mutableStateOf<JSONObject?>(null) }
+    var sellPrice by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(mode, refresh) {
+    LaunchedEffect(mode, refresh, reload) {
         try {
             gifts = withContext(Dispatchers.IO) {
                 when (mode) {
@@ -348,6 +352,8 @@ private fun NftScreen(session: BgSession, refresh: Int) {
     }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("NFT и подарки", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Оригинальные модели Брюлиграм · 30 видов предметов", color = Dim, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("Коллекция", "Магазин", "Маркет").forEach { label ->
                 FilterChip(selected = mode == label, onClick = { mode = label }, label = { Text(label) })
@@ -357,19 +363,76 @@ private fun NftScreen(session: BgSession, refresh: Int) {
         if (gifts.isEmpty() && error.isBlank()) EmptyState("Пока пусто", "Здесь появятся твои предметы и доступные NFT.")
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(gifts) { gift ->
-                Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(58.dp).background(Soft, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                        Text("✦", color = Color(0xFFFFD36E), fontSize = 32.sp)
-                    }
+                val art = JSONObject(gift.toString())
+                if (mode == "Магазин") art.put("serial", 1)
+                Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    GiftArtwork(art, Modifier.size(92.dp))
                     Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("${gift.optString("rarity", "Коллекционный предмет")} #${gift.optLong("serial")}", color = Ink, fontWeight = FontWeight.SemiBold)
-                        Text("Модель ${gift.optInt("model") + 1} · ${gift.optString("kind")}", color = Dim, fontSize = 12.sp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        val title = if (mode == "Магазин") gift.optString("title") else "NFT #\${gift.optLong("serial")}"
+                        Text(title, color = Ink, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (mode == "Магазин") "Тираж: \${gift.optLong("supply")} · Модель \${gift.optInt("model") + 1}"
+                            else "\${gift.optString("rarity", "Коллекционный")} · \${gift.optString("kind")}",
+                            color = Dim, fontSize = 11.sp
+                        )
+                        when (mode) {
+                            "Магазин" -> {
+                                Text("\${gift.optLong("nft_price")} Брюли", color = Color(0xFFFFD36E), fontWeight = FontWeight.Bold)
+                                TextButton(enabled = !busy, onClick = {
+                                    scope.launch {
+                                        busy = true
+                                        try { withContext(Dispatchers.IO) { BruliApi.purchaseOfficialNft(session, gift.optString("kind")) }; reload++; error = "NFT добавлен в коллекцию" }
+                                        catch (e: Exception) { error = e.message ?: "Покупка не удалась" }
+                                        finally { busy = false }
+                                    }
+                                }) { Text("Купить NFT", color = Accent) }
+                            }
+                            "Маркет" -> {
+                                Text("\${gift.optLong("price")} Брюли", color = Color(0xFFFFD36E), fontWeight = FontWeight.Bold)
+                                TextButton(enabled = !busy, onClick = {
+                                    scope.launch {
+                                        busy = true
+                                        try { withContext(Dispatchers.IO) { BruliApi.buyMarketGift(session, gift.optLong("id")) }; reload++; error = "Покупка прошла успешно" }
+                                        catch (e: Exception) { error = e.message ?: "Лот недоступен" }
+                                        finally { busy = false }
+                                    }
+                                }) { Text("Купить", color = Accent) }
+                            }
+                            else -> {
+                                Row {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            try { withContext(Dispatchers.IO) { BruliApi.setGiftFlag(session, gift.optLong("id"), "pinned", gift.optInt("pinned") != 1) }; reload++ }
+                                            catch (e: Exception) { error = e.message ?: "Ошибка" }
+                                        }
+                                    }) { Text(if (gift.optInt("pinned") == 1) "Открепить" else "Закрепить", color = Accent) }
+                                    if (gift.optLong("serial") > 0) TextButton(onClick = { sellGift = gift; sellPrice = gift.optLong("price").takeIf { it > 0 }?.toString().orEmpty() }) { Text("Продать", color = Accent) }
+                                }
+                            }
+                        }
                     }
-                    if (mode == "Маркет") Text("${gift.optLong("price")} ✦", color = Color(0xFFFFD36E))
                 }
             }
         }
+    }
+    if (sellGift != null) {
+        AlertDialog(
+            onDismissRequest = { sellGift = null },
+            title = { Text("Выставить NFT на маркет") },
+            text = { OutlinedTextField(value = sellPrice, onValueChange = { sellPrice = it.filter(Char::isDigit).take(10) }, label = { Text("Цена в Брюли (пусто — снять)") }) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val gift = sellGift!!
+                    val price = sellPrice.toLongOrNull()
+                    scope.launch {
+                        try { withContext(Dispatchers.IO) { BruliApi.listGift(session, gift.optLong("id"), price) }; reload++; error = "Маркет обновлён"; sellGift = null }
+                        catch (e: Exception) { error = e.message ?: "Не удалось изменить лот" }
+                    }
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { sellGift = null }) { Text("Отмена") } }
+        )
     }
 }
 
