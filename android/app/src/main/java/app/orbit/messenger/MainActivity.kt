@@ -4,6 +4,11 @@ import android.os.Bundle
 import android.content.Context
 import android.net.Uri
 import android.graphics.BitmapFactory
+import android.media.MediaRecorder
+import android.media.MediaPlayer
+import android.Manifest
+import android.content.pm.PackageManager
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -433,6 +438,11 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     var error by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var uploading by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf(false) }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var recordingFile by remember { mutableStateOf<File?>(null) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var playingMessageId by remember { mutableLongStateOf(0L) }
     var actionMessage by remember { mutableStateOf<JSONObject?>(null) }
     var editTarget by remember { mutableStateOf<JSONObject?>(null) }
     var editText by remember { mutableStateOf("") }
@@ -457,6 +467,83 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
         if (latest > lastReadId) {
             withContext(Dispatchers.IO) { BruliApi.markRead(session, chatId, latest) }
             lastReadId = latest
+        }
+    }
+
+    fun startVoiceRecording() {
+        try {
+            val file = File(context.cacheDir, "voice-${System.currentTimeMillis()}.m4a")
+            val r = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
+            r.setAudioSource(MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            r.setAudioSamplingRate(44100)
+            r.setOutputFile(file.absolutePath)
+            r.prepare()
+            r.start()
+            recorder = r
+            recordingFile = file
+            recording = true
+            error = "Идёт запись голосового сообщения…"
+        } catch (e: Exception) { error = e.message ?: "Не удалось начать запись" }
+    }
+    fun stopVoiceRecording() {
+        val r = recorder
+        val file = recordingFile
+        try { r?.stop() } catch (_: Exception) {}
+        r?.release()
+        recorder = null
+        recording = false
+        if (file != null && file.exists() && file.length() > 0) scope.launch {
+            uploading = true
+            try {
+                val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+                val id = withContext(Dispatchers.IO) { BruliApi.uploadFile(session, bytes, file.name, "audio/mp4") }
+                withContext(Dispatchers.IO) { BruliApi.sendFileMessage(session, chatId, id, "audio/mp4") }
+                reload()
+                error = ""
+            } catch (e: Exception) { error = e.message ?: "Не удалось отправить голосовое" }
+            finally { uploading = false; file.delete() }
+        }
+    }
+    fun playVoice(messageId: Long, fileId: Long) {
+        if (playingMessageId == messageId) {
+            player?.stop()
+            player?.release()
+            player = null
+            playingMessageId = 0L
+            return
+        }
+        scope.launch {
+            try {
+                player?.release()
+                player = null
+                val bytes = withContext(Dispatchers.IO) { BruliApi.downloadFile(session, fileId) }
+                val file = File(context.cacheDir, "play-${messageId}.m4a")
+                withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+                val mp = MediaPlayer()
+                mp.setDataSource(file.absolutePath)
+                mp.setOnCompletionListener {
+                    it.release()
+                    player = null
+                    playingMessageId = 0L
+                    file.delete()
+                }
+                mp.prepare()
+                mp.start()
+                player = mp
+                playingMessageId = messageId
+            } catch (e: Exception) { error = e.message ?: "Не удалось воспроизвести аудио" }
+        }
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startVoiceRecording() else error = "Нужно разрешение на микрофон"
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            try { recorder?.stop() } catch (_: Exception) {}
+            recorder?.release()
+            player?.release()
         }
     }
     LaunchedEffect(messages) {
@@ -528,6 +615,10 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                                 val bitmap = photoBitmaps[msg.optLong("id")]
                                 if (bitmap != null) Image(bitmap, contentDescription = "Изображение", modifier = Modifier.widthIn(max = 260.dp).heightIn(max = 240.dp), contentScale = ContentScale.Crop)
                                 else Text("Загрузка изображения…", color = Dim, fontSize = 12.sp)
+                            } else if (msg.optString("kind") == "voice") {
+                                TextButton(onClick = { playVoice(msg.optLong("id"), msg.optLong("file_id")) }) {
+                                    Text(if (playingMessageId == msg.optLong("id")) "■ Остановить" else "▶ Голосовое сообщение", color = Accent)
+                                }
                             } else {
                                 Text("📎 ${file?.optString("name")?.ifBlank { "Вложение" } ?: "Вложение"}", color = Accent)
                             }
@@ -587,6 +678,11 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(enabled = !uploading, onClick = { filePicker.launch("*/*") }) { Text(if (uploading) "…" else "＋", color = Accent, fontSize = 22.sp) }
+                    TextButton(enabled = !uploading, onClick = {
+                        if (recording) stopVoiceRecording()
+                        else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startVoiceRecording()
+                        else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }) { Text(if (recording) "■" else "🎙", color = if (recording) Color(0xFFFF7185) else Accent) }
                     TextButton(onClick = { showStickerDialog = true }) { Text("☺", color = Accent) }
                     TextButton(onClick = { showPollDialog = true }) { Text("▤", color = Accent) }
                     OutlinedTextField(
