@@ -315,6 +315,37 @@ object BruliApi {
         execute(url("stories", listOf("id" to "eq.$storyId")), "DELETE", token = session.accessToken)
     }
 
+    fun nameMarket(session: BgSession): List<JSONObject> {
+        rpc(session, "settle_name_auctions", JSONObject())
+        return get("names", session, "price" to "not.is.null", "select" to "*", "order" to "price.asc", "limit" to "100")
+    }
+
+    fun myNames(session: BgSession): List<JSONObject> =
+        get("names", session, "owner" to "eq.${session.internalId}", "select" to "*", "order" to "id.desc")
+
+    fun mintName(session: BgSession, value: String) {
+        rpc(session, "mint_name", JSONObject().put("p_value", value))
+    }
+
+    fun buyName(session: BgSession, id: Long, price: Long) {
+        rpc(session, "buy_name", JSONObject().put("p_id", id).put("p_expected_price", price))
+    }
+
+    fun bidName(session: BgSession, id: Long, amount: Long) {
+        rpc(session, "bid_name", JSONObject().put("p_id", id).put("p_amount", amount))
+    }
+
+    fun setNameSale(session: BgSession, id: Long, price: Long?, auctionHours: Int? = null) {
+        val payload = JSONObject().put("p_id", id).put("p_price", price ?: JSONObject.NULL)
+        if (auctionHours != null) payload.put("p_auction_hours", auctionHours)
+        else payload.put("p_auction_hours", JSONObject.NULL)
+        rpc(session, "set_name_sale", payload)
+    }
+
+    fun toggleName(session: BgSession, id: Long, active: Boolean) {
+        rpc(session, "toggle_name", JSONObject().put("p_id", id).put("p_on", active))
+    }
+
     fun collection(session: BgSession): List<JSONObject> =
         get("gifts", session, "owner" to "eq.${session.internalId}", "select" to "*", "order" to "id.desc")
 
