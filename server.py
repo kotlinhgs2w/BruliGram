@@ -222,6 +222,9 @@ class App:
         self.supabase_anon_key = (os.environ.get("SUPABASE_PUBLISHABLE_KEY", "") or
                                   os.environ.get("SUPABASE_ANON_KEY", ""))
         self.supabase_auth_enabled = bool(self.supabase_url and self.supabase_anon_key)
+        self.supabase_service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+        if self.postgres_enabled and not self.supabase_service_key:
+            raise RuntimeError("Для постоянного хранения медиа задайте SUPABASE_SERVICE_ROLE_KEY в секретах backend-хостинга")
         if not self.postgres_enabled:
             gift_columns = {r["name"] for r in self.db.execute("PRAGMA table_info(gifts)")}
             if "rarity" not in gift_columns:
@@ -478,6 +481,31 @@ class App:
         row = self.one("SELECT user_id FROM sessions WHERE token=? AND created>?",
                        hashlib.sha256(token.encode()).hexdigest(), now() - 30 * 86400)
         return row[0] if row else None
+
+    def storage_request(self, method, object_path, blob=None, mime="application/octet-stream"):
+        if not self.supabase_url or not self.supabase_service_key:
+            raise ApiError("Supabase Storage не настроен на сервере", 503)
+        from urllib.parse import quote
+        encoded_path = "/".join(quote(part, safe="") for part in object_path.split("/"))
+        request = urllib.request.Request(
+            self.supabase_url + "/storage/v1/object/bruligram-media/" + encoded_path,
+            data=blob,
+            headers={
+                "apikey": self.supabase_service_key,
+                "Authorization": "Bearer " + self.supabase_service_key,
+                "Content-Type": mime,
+                "x-upsert": "true",
+            },
+            method=method,
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return response.read() if method == "GET" else b""
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:200]
+            raise ApiError("Supabase Storage: " + (detail or str(exc.code)), 502)
+        except (urllib.error.URLError, TimeoutError):
+            raise ApiError("Не удалось связаться с Supabase Storage", 503)
 
     def supabase_auth_request(self, endpoint, payload):
         if not self.supabase_auth_enabled:
@@ -1366,9 +1394,15 @@ class App:
         if used + len(blob) > 250 * 1024 * 1024:
             raise ApiError("квота файлов пользователя — 250 МБ", 413)
         path = secrets.token_hex(16)
-        (self.data / "files" / path).write_bytes(blob)
+        if self.postgres_enabled:
+            object_path = f"{uid}/{path}"
+            self.storage_request("POST", object_path, blob, mime)
+            stored_path = "storage:" + object_path
+        else:
+            (self.data / "files" / path).write_bytes(blob)
+            stored_path = path
         return self.run("INSERT INTO files(owner,name,mime,size,path) VALUES(?,?,?,?,?)",
-                        uid, name[:128] or "file", mime, len(blob), path).lastrowid
+                        uid, name[:128] or "file", mime, len(blob), stored_path).lastrowid
 
     def readable_file(self, uid, file_id):
         f = self.one("SELECT * FROM files WHERE id=?", file_id)
