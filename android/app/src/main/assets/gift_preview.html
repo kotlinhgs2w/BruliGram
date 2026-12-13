@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<style>
+html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden}
+body{display:grid;place-items:center}
+#art{width:100%;height:100%;display:grid;place-items:center}
+.gift-art .float{animation:float 3.5s ease-in-out infinite;transform-origin:100px 100px}
+.gift-art .tw{animation:twinkle 1.8s ease-in-out infinite alternate}
+.gift-art .spin{animation:dash 6s linear infinite}
+.gift-art.holo .float{animation:float 3.5s ease-in-out infinite,holo 6s linear infinite}
+@keyframes float{50%{transform:translateY(-6px)}}
+@keyframes twinkle{to{opacity:.35}}
+@keyframes dash{to{stroke-dashoffset:-120}}
+@keyframes holo{to{filter:hue-rotate(360deg)}}
+</style>
+</head>
+<body>
+<div id="art"></div>
+<script src="gifts.js"></script>
+<script>
+window.renderGift = function(gift) {
+  document.getElementById('art').innerHTML = window.GiftArt.render(gift, 180, false);
+};
+</script>
+</body>
+</html>
