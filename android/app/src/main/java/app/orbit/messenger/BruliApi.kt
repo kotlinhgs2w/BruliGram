@@ -222,8 +222,7 @@ object BruliApi {
     }
 
     fun pinMessage(session: BgSession, messageId: Long, pinned: Boolean) {
-        execute(url("messages", listOf("id" to "eq.$messageId")), "PATCH",
-            JSONObject().put("pinned", if (pinned) 1 else 0), session.accessToken, "return=minimal")
+        rpc(session, "pin_message", JSONObject().put("p_message_id", messageId).put("p_on", pinned))
     }
 
     fun reactMessage(session: BgSession, messageId: Long, emoji: String) {
