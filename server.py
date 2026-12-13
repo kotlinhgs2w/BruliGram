@@ -1545,7 +1545,11 @@ class Handler(BaseHTTPRequestHandler):
                                                 "img-src 'self' data: blob:; media-src 'self' blob:")])
 
     def send_file(self, info):
-        blob = (self.app.data / "files" / info["path"]).read_bytes()
+        stored_path = info["path"]
+        if stored_path.startswith("storage:"):
+            blob = self.app.storage_request("GET", stored_path[len("storage:"):], mime=info["mime"])
+        else:
+            blob = (self.app.data / "files" / stored_path).read_bytes()
         total, start, end, code = len(blob), 0, len(blob) - 1, 200
         headers = [("Accept-Ranges", "bytes"), ("Cache-Control", "private, max-age=3600")]
         match = re.match(r"bytes=(\d+)-(\d*)$", self.headers.get("Range", ""))
