@@ -380,6 +380,20 @@ object BruliApi {
             JSONObject().put("avatar", fileId), session.accessToken, "return=minimal")
     }
 
+    fun sendRegularGift(session: BgSession, target: Long, kind: String, note: String, anonymous: Boolean) {
+        rpc(session, "send_regular_gift", JSONObject()
+            .put("p_target_user_id", target).put("p_kind", kind)
+            .put("p_note", note.take(128)).put("p_anonymous", anonymous))
+    }
+
+    fun convertGift(session: BgSession, giftId: Long) {
+        rpc(session, "convert_regular_gift", JSONObject().put("p_gift_id", giftId))
+    }
+
+    fun transactions(session: BgSession): List<JSONObject> =
+        get("tx", session, "user_id" to "eq.${session.internalId}",
+            "select" to "id,delta,reason,created", "order" to "id.desc", "limit" to "50")
+
     fun collection(session: BgSession): List<JSONObject> =
         get("gifts", session, "owner" to "eq.${session.internalId}", "select" to "*", "order" to "id.desc")
 
