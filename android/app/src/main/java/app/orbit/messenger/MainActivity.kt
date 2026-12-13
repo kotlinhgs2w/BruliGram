@@ -3,11 +3,13 @@ package app.orbit.messenger
 import android.os.Bundle
 import android.content.Context
 import android.net.Uri
+import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,6 +22,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -383,8 +387,23 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val chatId = chat.optLong("id")
+    var photoBitmaps by remember { mutableStateOf<Map<Long, androidx.compose.ui.graphics.ImageBitmap>>(emptyMap()) }
     suspend fun reload() {
         messages = withContext(Dispatchers.IO) { BruliApi.messages(session, chatId) }
+    }
+    LaunchedEffect(messages) {
+        messages.forEach { msg ->
+            val file = msg.optJSONObject("files")
+            if (msg.optString("kind") == "photo" && msg.optLong("file_id") > 0 && !photoBitmaps.containsKey(msg.optLong("id"))) {
+                try {
+                    val bitmap = withContext(Dispatchers.IO) {
+                        val bytes = BruliApi.downloadFile(session, msg.optLong("file_id"))
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    }
+                    if (bitmap != null) photoBitmaps = photoBitmaps + (msg.optLong("id") to bitmap)
+                } catch (_: Exception) {}
+            }
+        }
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) scope.launch {
@@ -428,7 +447,13 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                         if (msg.optLong("reply_to") > 0) Text("↪ Ответ на сообщение #${msg.optLong("reply_to")}", color = Accent, fontSize = 11.sp)
                         if (msg.optLong("file_id") > 0) {
                             val file = msg.optJSONObject("files")
-                            Text("📎 ${file?.optString("name")?.ifBlank { "Вложение" } ?: "Вложение"}", color = Accent)
+                            if (msg.optString("kind") == "photo") {
+                                val bitmap = photoBitmaps[msg.optLong("id")]
+                                if (bitmap != null) Image(bitmap, contentDescription = "Изображение", modifier = Modifier.widthIn(max = 260.dp).heightIn(max = 240.dp), contentScale = ContentScale.Crop)
+                                else Text("Загрузка изображения…", color = Dim, fontSize = 12.sp)
+                            } else {
+                                Text("📎 ${file?.optString("name")?.ifBlank { "Вложение" } ?: "Вложение"}", color = Accent)
+                            }
                         }
                         if (msg.optString("text").isNotBlank()) Text(msg.optString("text"), color = Ink)
                         if (msg.optString("kind") == "poll") {
