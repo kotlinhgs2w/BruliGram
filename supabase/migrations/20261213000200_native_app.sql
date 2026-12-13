@@ -833,3 +833,8 @@ using (bucket_id='bruligram-media' and (
     where f.path=name and s.created>extract(epoch from now())::bigint-86400
   )
 ));
+
+drop policy if exists bruli_stories_insert on public.stories;
+create policy bruli_stories_insert on public.stories for insert to authenticated
+with check (user_id=public.current_bruli_user_id() and not public.is_bruli_frozen()
+  and file_id is not null and exists(select 1 from public.files f where f.id=file_id and f.owner=public.current_bruli_user_id()));
