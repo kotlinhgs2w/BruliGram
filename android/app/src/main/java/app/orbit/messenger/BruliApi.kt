@@ -307,6 +307,12 @@ object BruliApi {
         rpc(session, "admin_set_verified", JSONObject().put("p_target", target).put("p_verified", verified))
     }
 
+    fun adminMintGift(session: BgSession, target: Long, kind: String = "star", model: Int = 0, backdrop: Int = 3, symbol: Int = 5) {
+        rpc(session, "admin_mint_gift", JSONObject()
+            .put("p_target", target).put("p_kind", kind)
+            .put("p_model", model).put("p_backdrop", backdrop).put("p_symbol", symbol))
+    }
+
     fun adminBadge(session: BgSession, target: Long, badge: String, remove: Boolean = false) {
         rpc(session, "admin_set_badge", JSONObject().put("p_target", target).put("p_badge", badge).put("p_remove", remove))
     }
