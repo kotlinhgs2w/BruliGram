@@ -214,20 +214,33 @@ private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject
     var chats by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
-    LaunchedEffect(session.userId, refresh) {
+    var showCreate by remember { mutableStateOf(false) }
+    var title by remember { mutableStateOf("") }
+    var about by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf("group") }
+    var reload by remember { mutableIntStateOf(0) }
+    var creating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(session.userId, refresh, reload) {
         loading = true
         try { chats = withContext(Dispatchers.IO) { BruliApi.chats(session) }; error = "" }
         catch (e: Exception) { error = e.message ?: "Ошибка загрузки" }
         finally { loading = false }
     }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Сообщения", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text("Личные чаты, группы и каналы", color = Dim, fontSize = 13.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Сообщения", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("Личные чаты, группы и каналы", color = Dim, fontSize = 13.sp)
+            }
+            Button(onClick = { showCreate = true }, colors = ButtonDefaults.buttonColors(containerColor = Accent)) { Text("＋") }
+        }
         Spacer(Modifier.height(12.dp))
         when {
             loading -> CircularProgressIndicator(color = Accent)
             error.isNotBlank() -> Text(error, color = Color(0xFFFF7185))
-            chats.isEmpty() -> EmptyState("Пока нет чатов", "Найди пользователя через поиск, чтобы начать общение.")
+            chats.isEmpty() -> EmptyState("Пока нет чатов", "Найди пользователя через поиск или создай группу/канал.")
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(chats) { chat ->
                     val nested = chat.optJSONObject("chats") ?: chat
@@ -235,6 +248,36 @@ private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject
                 }
             }
         }
+    }
+    if (showCreate) {
+        AlertDialog(
+            onDismissRequest = { showCreate = false },
+            title = { Text("Создать") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = type == "group", onClick = { type = "group" }, label = { Text("Группа") })
+                        FilterChip(selected = type == "channel", onClick = { type = "channel" }, label = { Text("Канал") })
+                    }
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Название") }, singleLine = true)
+                    OutlinedTextField(value = about, onValueChange = { about = it }, label = { Text("Описание") })
+                    if (type == "channel") OutlinedTextField(value = username, onValueChange = { username = it.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '_' }.take(32) }, label = { Text("Публичный username") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !creating && title.isNotBlank() && (type != "channel" || username.length >= 3), onClick = {
+                    scope.launch {
+                        creating = true
+                        try {
+                            val created = withContext(Dispatchers.IO) { BruliApi.createChat(session, type, title, about, username.takeIf { type == "channel" }) }
+                            showCreate = false; title = ""; about = ""; username = ""; reload++; onOpen(created)
+                        } catch (e: Exception) { error = e.message ?: "Не удалось создать" }
+                        finally { creating = false }
+                    }
+                }) { Text("Создать") }
+            },
+            dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Отмена") } }
+        )
     }
 }
 
