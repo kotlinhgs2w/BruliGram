@@ -324,3 +324,155 @@ with check (bucket_id='bruligram-media' and (storage.foldername(name))[1]=public
 drop policy if exists bruli_storage_delete on storage.objects;
 create policy bruli_storage_delete on storage.objects for delete to authenticated
 using (bucket_id='bruligram-media' and (storage.foldername(name))[1]=public.current_bruli_user_id()::text);
+
+-- The official shop catalogue is data, not a client-controlled price list.
+create table if not exists public.gift_catalog (
+  kind text primary key,
+  title text not null,
+  base_price bigint not null,
+  supply bigint not null,
+  convert_value bigint not null,
+  nft_price bigint not null,
+  model integer not null,
+  backdrop integer not null,
+  symbol integer not null
+);
+insert into public.gift_catalog(kind,title,base_price,supply,convert_value,nft_price,model,backdrop,symbol)
+select kind,title,base_price,supply,convert_value,greatest(100,base_price*2),
+       (ordinal-1)%5,((ordinal-1)*7+3)%30,((ordinal-1)*11+5)%30
+from (values
+ (1,'star','Звёздный коллекционер',50,100000,40),
+ (2,'heart','Алмазное сердце',75,50000,60),
+ (3,'cake','Хрустальный гриб',100,30000,80),
+ (4,'potion','Изумрудный дух',150,15000,120),
+ (5,'rocket','Рубиновая комета',250,8000,200),
+ (6,'lantern','Мистический фонарь',300,6000,240),
+ (7,'cat','Космический кот',500,3000,400),
+ (8,'crystal','Кристальный дракон',750,2000,600),
+ (9,'planet','Космическая черепаха',1000,1000,800),
+ (10,'crown','Ониксовая корона',2500,500,2000),
+ (11,'fox','Неоновая лиса',650,3000,500),
+ (12,'knight','Пиксельный рыцарь',900,2000,700),
+ (13,'bear','Бархатный медведь',550,3500,420),
+ (14,'owl','Золотая сова',600,2500,460),
+ (15,'robot','Ледяной робот',700,2200,520),
+ (16,'clover','Счастливый клевер',300,6000,220),
+ (17,'raven','Полуночный ворон',620,2500,480),
+ (18,'prince','Солнечный принц',850,1500,650),
+ (19,'mask','Королевская маска',750,1800,580),
+ (20,'whale','Сапфировый кит',700,2000,520),
+ (21,'bunny','Кибер-кролик',480,4000,360),
+ (22,'guardian','Лунный страж',800,1600,610),
+ (23,'compass','Золотой компас',500,3200,380),
+ (24,'panther','Теневая пантера',780,1700,600),
+ (25,'phoenix','Рубиновый феникс',950,1200,740),
+ (26,'butterfly','Аврора-бабочка',450,4500,330),
+ (27,'elephant','Мраморный слон',720,1800,540),
+ (28,'ghost','Неоновый призрак',520,3600,390),
+ (29,'mushroom','Бархатный гриб',400,5000,300),
+ (30,'bruli_dragon','Брюли-дракон',680,2100,510)
+) as seed(ordinal,kind,title,base_price,supply,convert_value)
+on conflict(kind) do update set title=excluded.title,base_price=excluded.base_price,
+ supply=excluded.supply,convert_value=excluded.convert_value,nft_price=excluded.nft_price,
+ model=excluded.model,backdrop=excluded.backdrop,symbol=excluded.symbol;
+
+grant select on public.gift_catalog to authenticated;
+alter table public.gift_catalog enable row level security;
+drop policy if exists bruli_gift_catalog_read on public.gift_catalog;
+create policy bruli_gift_catalog_read on public.gift_catalog for select to authenticated using (true);
+
+create or replace function public.purchase_official_nft(p_kind text)
+returns bigint language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_user bigint := public.current_bruli_user_id();
+  v_offer public.gift_catalog%rowtype;
+  v_count bigint;
+  v_serial bigint;
+  v_id bigint;
+begin
+  select * into v_offer from public.gift_catalog where kind=p_kind;
+  if not found then raise exception 'Нет такого предложения'; end if;
+  select count(*) into v_count from public.gifts where kind=p_kind;
+  if v_count >= v_offer.supply then raise exception 'Тираж исчерпан'; end if;
+  update public.users set stars=stars-v_offer.nft_price where id=v_user and stars>=v_offer.nft_price;
+  if not found then raise exception 'Недостаточно Брюли'; end if;
+  select coalesce(max(serial),0)+1 into v_serial from public.gifts where kind=p_kind;
+  insert into public.gifts(kind,owner,sender,serial,model,backdrop,symbol,created,rarity)
+  values(p_kind,v_user,null,v_serial,v_offer.model,v_offer.backdrop,v_offer.symbol,
+         extract(epoch from now())::bigint,'Common') returning id into v_id;
+  insert into public.tx(user_id,delta,reason,created)
+  values(v_user,-v_offer.nft_price,'Официальный NFT «'||v_offer.title||'»',extract(epoch from now())::bigint);
+  insert into public.gift_history(gift_id,from_user,to_user,action,price,created)
+  values(v_id,null,v_user,'official_purchase',v_offer.nft_price,extract(epoch from now())::bigint);
+  return v_id;
+end
+$$;
+
+create or replace function public.list_gift_for_sale(p_gift_id bigint,p_price bigint)
+returns void language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_user bigint := public.current_bruli_user_id();
+begin
+  if p_price is not null and (p_price < 1 or p_price > 1000000000) then raise exception 'Неверная цена'; end if;
+  update public.gifts set price=p_price
+  where id=p_gift_id and owner=v_user and serial is not null;
+  if not found then raise exception 'Можно выставить только собственный коллекционный NFT'; end if;
+end
+$$;
+
+create or replace function public.transfer_gift(p_gift_id bigint,p_target_user_id bigint)
+returns void language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_user bigint := public.current_bruli_user_id();
+  v_old_owner bigint;
+begin
+  select owner into v_old_owner from public.gifts
+  where id=p_gift_id and owner=v_user and serial is not null for update;
+  if not found then raise exception 'Можно передать только собственный коллекционный NFT'; end if;
+  if p_target_user_id=v_user or not exists(select 1 from public.users where id=p_target_user_id) then
+    raise exception 'Неверный получатель';
+  end if;
+  update public.users set wear=null where wear=p_gift_id;
+  update public.gifts set owner=p_target_user_id,sender=v_user,price=null,pinned=0,hidden=0,anonymous=0,note=''
+  where id=p_gift_id;
+  insert into public.gift_history(gift_id,from_user,to_user,action,created)
+  values(p_gift_id,v_old_owner,p_target_user_id,'transfer',extract(epoch from now())::bigint);
+end
+$$;
+
+create or replace function public.set_gift_flag(p_gift_id bigint,p_flag text,p_enabled boolean)
+returns void language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_user bigint := public.current_bruli_user_id();
+begin
+  if p_flag='pinned' then
+    update public.gifts set pinned=case when p_enabled then 1 else 0 end,
+      hidden=case when p_enabled then 0 else hidden end
+    where id=p_gift_id and owner=v_user;
+  elsif p_flag='hidden' then
+    update public.gifts set hidden=case when p_enabled then 1 else 0 end,
+      pinned=case when p_enabled then 0 else pinned end
+    where id=p_gift_id and owner=v_user;
+  else
+    raise exception 'Неверный флаг';
+  end if;
+  if not found then raise exception 'NFT не найден'; end if;
+end
+$$;
+
+revoke all on function public.purchase_official_nft(text) from public;
+revoke all on function public.list_gift_for_sale(bigint,bigint) from public;
+revoke all on function public.transfer_gift(bigint,bigint) from public;
+revoke all on function public.set_gift_flag(bigint,text,boolean) from public;
+grant execute on function public.purchase_official_nft(text) to authenticated;
+grant execute on function public.list_gift_for_sale(bigint,bigint) to authenticated;
+grant execute on function public.transfer_gift(bigint,bigint) to authenticated;
+grant execute on function public.set_gift_flag(bigint,text,boolean) to authenticated;
