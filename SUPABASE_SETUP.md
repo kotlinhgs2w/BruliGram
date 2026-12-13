@@ -66,14 +66,11 @@ py -3 server.py --host 0.0.0.0
 
 Вторая миграция создаёт приватный bucket `bruligram-media` автоматически. Не делайте его публичным. Первый существующий профиль получит роль Owner, если в таблице ролей ещё нет владельца; для нового проекта первый зарегистрированный аккаунт станет Owner.
 
-### Подключить APK к проекту
+### Подключение APK к проекту
 
-В настройках GitHub-репозитория откройте **Settings → Secrets and variables → Actions → New repository secret**:
+Публичный Publishable key проекта уже добавлен в `android/app/build.gradle` как клиентская настройка. Это не Secret/service-role key, его допустимо включать в APK. При необходимости ключ можно переопределить через Gradle property или переменную окружения `SUPABASE_PUBLISHABLE_KEY`.
 
-- Name: `SUPABASE_PUBLISHABLE_KEY`
-- Secret: публичный Publishable key проекта (`sb_publishable_...`).
-
-Это публичный ключ клиента, его можно включать в APK. **Никогда не добавляйте Secret/service-role key в приложение, APK, frontend или GitHub-код.** Для нативного приложения не нужны `SUPABASE_DB_URL` и `SUPABASE_SERVICE_ROLE_KEY`: клиент обращается к Supabase с пользовательским JWT и RLS.
+**Никогда не добавляйте Secret/service-role key в приложение, APK, frontend или GitHub-код.** Для нативного приложения не нужны `SUPABASE_DB_URL` и `SUPABASE_SERVICE_ROLE_KEY`: клиент обращается к Supabase с пользовательским JWT и RLS.
 
 Приложение использует уже заданный URL проекта: `https://vyandimwbexgaifbqtin.supabase.co`. Подтверждение почты должно быть отключено в Auth → Email, как описано в шаге 2.
 
