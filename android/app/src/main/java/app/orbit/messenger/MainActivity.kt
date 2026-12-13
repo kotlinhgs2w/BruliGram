@@ -183,6 +183,12 @@ private fun MainShell(
     var refresh by remember { mutableIntStateOf(0) }
     val isAdmin = profile?.optString("admin_role").let { it == "owner" || it == "admin" || it == "moderator" }
     val tabs = if (isAdmin) MainTab.entries else MainTab.entries.filter { it != MainTab.ADMIN }
+    LaunchedEffect(session.userId) {
+        while (true) {
+            try { withContext(Dispatchers.IO) { BruliApi.touchPresence(session) } } catch (_: Exception) {}
+            delay(30000)
+        }
+    }
     Column(Modifier.fillMaxSize().background(Bg)) {
         Row(
             Modifier.fillMaxWidth().background(Panel).padding(horizontal = 18.dp, vertical = 13.dp),
