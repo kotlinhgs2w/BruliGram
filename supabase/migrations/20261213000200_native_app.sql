@@ -775,3 +775,22 @@ revoke all on function public.bruli_collectible_rarity(integer,integer,integer,t
 revoke all on function public.upgrade_gift_to_nft(bigint) from public;
 grant execute on function public.bruli_collectible_rarity(integer,integer,integer,text) to authenticated;
 grant execute on function public.upgrade_gift_to_nft(bigint) to authenticated;
+
+-- Reactions and poll votes are visible to everyone in the chat; each user can only change their own.
+drop policy if exists bruli_reactions_access on public.reactions;
+create policy bruli_reactions_read on public.reactions for select to authenticated
+using (exists(select 1 from public.messages m where m.id=message_id and public.is_chat_member(m.chat_id)));
+create policy bruli_reactions_insert on public.reactions for insert to authenticated
+with check (user_id=public.current_bruli_user_id() and exists(select 1 from public.messages m where m.id=message_id and public.is_chat_member(m.chat_id)));
+create policy bruli_reactions_delete on public.reactions for delete to authenticated
+using (user_id=public.current_bruli_user_id());
+
+drop policy if exists bruli_votes_access on public.votes;
+create policy bruli_votes_read on public.votes for select to authenticated
+using (exists(select 1 from public.messages m where m.id=message_id and public.is_chat_member(m.chat_id)));
+create policy bruli_votes_insert on public.votes for insert to authenticated
+with check (user_id=public.current_bruli_user_id() and exists(select 1 from public.messages m where m.id=message_id and public.is_chat_member(m.chat_id)));
+create policy bruli_votes_update on public.votes for update to authenticated
+using (user_id=public.current_bruli_user_id()) with check (user_id=public.current_bruli_user_id());
+create policy bruli_votes_delete on public.votes for delete to authenticated
+using (user_id=public.current_bruli_user_id());
