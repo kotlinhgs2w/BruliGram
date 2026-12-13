@@ -522,6 +522,12 @@ private fun NftScreen(session: BgSession, refresh: Int) {
                                         }
                                     }) { Text(if (gift.optInt("pinned") == 1) "Открепить" else "Закрепить", color = Accent) }
                                     if (gift.optLong("serial") > 0) TextButton(onClick = { sellGift = gift; sellPrice = gift.optLong("price").takeIf { it > 0 }?.toString().orEmpty() }) { Text("Продать", color = Accent) }
+                                    if (gift.optLong("serial") == 0L && gift.optLong("sender") > 0) TextButton(onClick = {
+                                        scope.launch {
+                                            try { withContext(Dispatchers.IO) { BruliApi.upgradeGift(session, gift.optLong("id")) }; reload++; error = "Подарок стал NFT" }
+                                            catch (e: Exception) { error = e.message ?: "Не удалось улучшить подарок" }
+                                        }
+                                    }) { Text("Улучшить", color = Color(0xFFFFD36E)) }
                                 }
                             }
                         }
