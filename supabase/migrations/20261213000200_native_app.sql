@@ -662,3 +662,63 @@ using (bucket_id='bruligram-media' and (
     where f.path=name and public.is_chat_member(m.chat_id)
   )
 ));
+
+create or replace function public.admin_mint_gift(
+  p_target bigint,p_kind text,p_model integer,p_backdrop integer,p_symbol integer
+)
+returns bigint language plpgsql security definer set search_path=public
+as $$
+declare
+  v_actor bigint:=public.current_bruli_user_id();
+  v_role text;
+  v_offer public.gift_catalog%rowtype;
+  v_supply bigint;
+  v_serial bigint;
+  v_model integer:=p_model;
+  v_backdrop integer:=p_backdrop;
+  v_symbol integer:=p_symbol;
+  v_rarity text;
+  v_probability numeric;
+  v_model_weights integer[]:=array[450,300,150,80,20];
+  v_backdrop_weights integer[]:=array[100,95,90,85,80,75,70,65,60,55,50,48,46,44,42,40,38,36,34,32,30,28,26,24,22,20,18,16,14,12];
+  v_symbol_weights integer[]:=array[100,96,92,88,84,80,76,72,68,64,60,56,52,48,44,40,36,32,28,24,20,18,16,14,12,10,8,6,4,2];
+  v_id bigint;
+  v_now bigint:=extract(epoch from now())::bigint;
+begin
+  select role into v_role from public.admin_roles where user_id=v_actor;
+  if coalesce(v_role,'') not in ('owner','admin') then raise exception 'Только владелец или администратор может выпускать NFT'; end if;
+  if not exists(select 1 from public.users where id=p_target) then raise exception 'Пользователь не найден'; end if;
+  if p_kind='black_edition' then
+    v_supply:=100; v_model:=1; v_backdrop:=10; v_symbol:=7; v_rarity:='Black Edition';
+  else
+    select * into v_offer from public.gift_catalog where kind=p_kind;
+    if not found then raise exception 'Неизвестный тип NFT'; end if;
+    v_supply:=v_offer.supply;
+    if v_model not between 0 and 4 or v_backdrop not between 0 and 29 or v_symbol not between 0 and 29 then
+      raise exception 'Неверные traits NFT';
+    end if;
+  end if;
+  if (select count(*) from public.gifts where kind=p_kind)>=v_supply then raise exception 'Тираж исчерпан'; end if;
+  select coalesce(max(serial),0)+1 into v_serial from public.gifts where kind=p_kind;
+  if p_kind<>'black_edition' then
+    v_probability:=(v_model_weights[v_model+1]::numeric/ sum(v_model_weights))
+      *(v_backdrop_weights[v_backdrop+1]::numeric/ sum(v_backdrop_weights))
+      *(v_symbol_weights[v_symbol+1]::numeric/ sum(v_symbol_weights));
+    v_rarity:=case when v_probability>=0.0025 then 'Common'
+      when v_probability>=0.0015 then 'Uncommon'
+      when v_probability>=0.0007 then 'Rare'
+      when v_probability>=0.0003 then 'Epic'
+      when v_probability>=0.0001 then 'Legendary' else 'Mythic' end;
+  end if;
+  insert into public.gifts(kind,owner,sender,serial,model,backdrop,symbol,created,rarity)
+  values(p_kind,p_target,null,v_serial,v_model,v_backdrop,v_symbol,v_now,v_rarity)
+  returning id into v_id;
+  insert into public.gift_history(gift_id,from_user,to_user,action,created)
+  values(v_id,null,p_target,'mint',v_now);
+  insert into public.audit_log(actor,action,target,details,created)
+  values(v_actor,'mint_collectible',p_target,p_kind||' #'||v_serial||'; traits '||v_model||'/'||v_backdrop||'/'||v_symbol,v_now);
+  return v_id;
+end
+$$;
+revoke all on function public.admin_mint_gift(bigint,text,integer,integer,integer) from public;
+grant execute on function public.admin_mint_gift(bigint,text,integer,integer,integer) to authenticated;
