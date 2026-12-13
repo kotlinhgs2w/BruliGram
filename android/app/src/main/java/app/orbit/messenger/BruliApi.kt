@@ -176,6 +176,26 @@ object BruliApi {
         post("messages", session, payload)
     }
 
+    fun markRead(session: BgSession, chatId: Long, messageId: Long) {
+        execute(url("members", listOf("chat_id" to "eq.$chatId", "user_id" to "eq.${session.internalId}")),
+            "PATCH", JSONObject().put("last_read", messageId), session.accessToken, "return=minimal")
+    }
+
+    fun hideMessage(session: BgSession, messageId: Long) {
+        post("hidden", session, JSONObject().put("message_id", messageId).put("user_id", session.internalId))
+    }
+
+    fun forwardMessage(session: BgSession, source: JSONObject, targetChatId: Long) {
+        val senderName = get("users", session, "id" to "eq.${source.optLong("sender")}", "select" to "name").firstOrNull()?.optString("name").orEmpty()
+        val payload = JSONObject()
+            .put("chat_id", targetChatId).put("sender", session.internalId)
+            .put("kind", source.optString("kind")).put("text", source.optString("text"))
+            .put("fwd", senderName).put("created", System.currentTimeMillis() / 1000)
+            .put("extra", source.optString("extra", "{}"))
+        if (source.optLong("file_id") > 0) payload.put("file_id", source.optLong("file_id"))
+        post("messages", session, payload)
+    }
+
     fun sendPoll(session: BgSession, chatId: Long, question: String, options: List<String>) {
         require(question.isNotBlank() && options.size in 2..10 && options.all { it.isNotBlank() && it.length <= 100 }) { "Опрос: вопрос и 2–10 вариантов" }
         val extra = JSONObject().put("options", JSONArray(options.map { it.trim() }))
