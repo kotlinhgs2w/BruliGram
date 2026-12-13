@@ -97,6 +97,7 @@ declare
   v_title text;
 begin
   if v_me is null then raise exception 'Профиль не найден'; end if;
+  if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
   if p_other_user_id = v_me or not exists(select 1 from public.users where id=p_other_user_id) then
     raise exception 'Пользователь не найден';
   end if;
@@ -127,6 +128,7 @@ declare
   v_price bigint;
 begin
   if v_buyer is null then raise exception 'Профиль не найден'; end if;
+  if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
   select owner, price into v_seller, v_price
   from public.gifts where id=p_gift_id for update;
   if not found or v_price is null or v_price <= 0 then raise exception 'Лот уже недоступен'; end if;
@@ -411,6 +413,7 @@ declare
   v_serial bigint;
   v_id bigint;
 begin
+  if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
   select * into v_offer from public.gift_catalog where kind=p_kind;
   if not found then raise exception 'Нет такого предложения'; end if;
   select count(*) into v_count from public.gifts where kind=p_kind;
@@ -436,6 +439,7 @@ as $$
 declare
   v_user bigint := public.current_bruli_user_id();
 begin
+  if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
   if p_price is not null and (p_price < 1 or p_price > 1000000000) then raise exception 'Неверная цена'; end if;
   update public.gifts set price=p_price
   where id=p_gift_id and owner=v_user and serial is not null;
@@ -451,6 +455,7 @@ declare
   v_user bigint := public.current_bruli_user_id();
   v_old_owner bigint;
 begin
+  if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
   select owner into v_old_owner from public.gifts
   where id=p_gift_id and owner=v_user and serial is not null for update;
   if not found then raise exception 'Можно передать только собственный коллекционный NFT'; end if;
@@ -472,6 +477,7 @@ as $$
 declare
   v_user bigint := public.current_bruli_user_id();
 begin
+  if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
   if p_flag='pinned' then
     update public.gifts set pinned=case when p_enabled then 1 else 0 end,
       hidden=case when p_enabled then 0 else hidden end
