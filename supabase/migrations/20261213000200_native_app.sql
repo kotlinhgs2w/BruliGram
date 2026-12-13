@@ -1,4 +1,7 @@
 -- Native Kotlin client access layer. Run after 20261213000100_bruligram_runtime.sql.
+create unique index if not exists bruli_one_saved_chat_per_user
+on public.chats(owner) where type='saved';
+
 -- All writes are authenticated and scoped to the Supabase Auth identity.
 create or replace function public.current_bruli_user_id()
 returns bigint language sql stable security definer
@@ -69,6 +72,13 @@ begin
     values(v_user_id,'owner',extract(epoch from now())::bigint,null)
     on conflict (user_id) do nothing;
   end if;
+  insert into public.chats(type,title,owner,created)
+  values('saved','Избранное',v_user_id,extract(epoch from now())::bigint)
+  on conflict (owner) where type='saved' do nothing;
+  insert into public.members(chat_id,user_id,role)
+  select c.id,v_user_id,'owner' from public.chats c
+  where c.type='saved' and c.owner=v_user_id
+    and not exists(select 1 from public.members m where m.chat_id=c.id and m.user_id=v_user_id);
   return new;
 end
 $$;
@@ -77,6 +87,18 @@ drop trigger if exists bruligram_auth_user_created on auth.users;
 create trigger bruligram_auth_user_created
 after insert on auth.users
 for each row execute function public.handle_bruligram_auth_user();
+
+-- Backfill saved-message chats for existing profiles.
+insert into public.chats(type,title,owner,created)
+select 'saved','Избранное',u.id,extract(epoch from now())::bigint
+from public.users u
+where not exists(select 1 from public.chats c where c.type='saved' and c.owner=u.id)
+on conflict (owner) where type='saved' do nothing;
+
+insert into public.members(chat_id,user_id,role)
+select c.id,c.owner,'owner' from public.chats c
+where c.type='saved'
+  and not exists(select 1 from public.members m where m.chat_id=c.id and m.user_id=c.owner);
 
 -- If an Auth account/profile already existed before this migration, bootstrap its owner role.
 insert into public.admin_roles(user_id,role,created,created_by)
