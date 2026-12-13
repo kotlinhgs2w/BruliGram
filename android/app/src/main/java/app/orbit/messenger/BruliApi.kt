@@ -226,9 +226,10 @@ object BruliApi {
     }
 
     fun reactMessage(session: BgSession, messageId: Long, emoji: String) {
+        val old = get("reactions", session, "message_id" to "eq.$messageId", "user_id" to "eq.${session.internalId}", "select" to "emoji").firstOrNull()?.optString("emoji")
         execute(url("reactions", listOf("message_id" to "eq.$messageId", "user_id" to "eq.${session.internalId}")),
             "DELETE", token = session.accessToken)
-        post("reactions", session, JSONObject().put("message_id", messageId).put("user_id", session.internalId).put("emoji", emoji))
+        if (old != emoji) post("reactions", session, JSONObject().put("message_id", messageId).put("user_id", session.internalId).put("emoji", emoji))
     }
 
     fun uploadFile(session: BgSession, bytes: ByteArray, name: String, mime: String): Long {
