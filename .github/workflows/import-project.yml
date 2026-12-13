@@ -1,0 +1,51 @@
+name: Import BruliGram project
+on:
+  push:
+    branches: [main]
+    paths:
+      - "bruligram-stage.zip"
+      - ".github/workflows/import-project.yml"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: import-bruligram-project
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate and unpack project at repository root
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f bruligram-stage.zip
+          unzip -t bruligram-stage.zip
+          rm -rf orbit
+          unzip -q bruligram-stage.zip
+          test -d orbit
+          test -f orbit/server.py
+          test -f orbit/android/app/build.gradle
+          test -f orbit/tests/test_api.py
+          cp -a orbit/. .
+          rm -rf orbit
+          rm -f bruligram-stage.zip zip
+          rm -f .github/workflows/import-project.yml
+          git status --short
+      - name: Commit imported project
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No project changes to commit."
+            exit 0
+          fi
+          git commit -m "Import BruliGram project at repository root"
+          git push origin HEAD:main
