@@ -233,6 +233,7 @@ private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject
     var about by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var type by remember { mutableStateOf("group") }
+    var filter by remember { mutableStateOf("Все") }
     var reload by remember { mutableIntStateOf(0) }
     var creating by remember { mutableStateOf(false) }
     var uploadingStory by remember { mutableStateOf(false) }
@@ -277,15 +278,34 @@ private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject
             TextButton(enabled = !uploadingStory, onClick = { storyPicker.launch("image/*") }) { Text(if (uploadingStory) "…" else "＋", color = Accent) }
             Button(onClick = { showCreate = true }, colors = ButtonDefaults.buttonColors(containerColor = Accent)) { Text("＋") }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("Все", "Личные", "Группы", "Каналы", "Архив").forEach { label ->
+                FilterChip(selected = filter == label, onClick = { filter = label }, label = { Text(label, fontSize = 10.sp) })
+            }
+        }
         Spacer(Modifier.height(12.dp))
         when {
             loading -> CircularProgressIndicator(color = Accent)
             error.isNotBlank() && chats.isEmpty() -> Text(error, color = Color(0xFFFF7185))
             chats.isEmpty() -> EmptyState("Пока нет чатов", "Найди пользователя через поиск или создай группу/канал.")
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(chats) { chat ->
-                    val nested = chat.optJSONObject("chats") ?: chat
-                    ChatRow(nested) { onOpen(nested) }
+                val shown = chats.filter { chat ->
+                    when (filter) {
+                        "Личные" -> chat.optString("type") == "private" && chat.optInt("_archived") != 1
+                        "Группы" -> chat.optString("type") == "group" && chat.optInt("_archived") != 1
+                        "Каналы" -> chat.optString("type") == "channel" && chat.optInt("_archived") != 1
+                        "Архив" -> chat.optInt("_archived") == 1
+                        else -> true
+                    }
+                }.sortedByDescending { it.optInt("_pinned") }
+                items(shown) { chat ->
+                    ChatRow(
+                        chat,
+                        onClick = { onOpen(chat) },
+                        onPin = { enabled -> scope.launch { try { withContext(Dispatchers.IO) { BruliApi.setChatFlag(session, chat.optLong("id"), "pinned", enabled) }; reload++ } catch (e: Exception) { error = e.message ?: "Ошибка" } } },
+                        onArchive = { enabled -> scope.launch { try { withContext(Dispatchers.IO) { BruliApi.setChatFlag(session, chat.optLong("id"), "archived", enabled) }; reload++ } catch (e: Exception) { error = e.message ?: "Ошибка" } } },
+                        onMute = { enabled -> scope.launch { try { withContext(Dispatchers.IO) { BruliApi.setChatFlag(session, chat.optLong("id"), "muted", enabled) }; reload++ } catch (e: Exception) { error = e.message ?: "Ошибка" } } }
+                    )
                 }
             }
         }
@@ -373,20 +393,30 @@ private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject
 }
 
 @Composable
-private fun ChatRow(chat: JSONObject, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.size(48.dp).background(Soft, CircleShape), contentAlignment = Alignment.Center) {
-            Text(if (chat.optString("type") == "channel") "◈" else if (chat.optString("type") == "group") "♧" else "●", color = Accent, fontSize = 22.sp)
+private fun ChatRow(
+    chat: JSONObject,
+    onClick: () -> Unit,
+    onPin: (Boolean) -> Unit,
+    onArchive: (Boolean) -> Unit,
+    onMute: (Boolean) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(10.dp)) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(48.dp).background(Soft, CircleShape), contentAlignment = Alignment.Center) {
+                Text(if (chat.optString("type") == "channel") "◈" else if (chat.optString("type") == "group") "♧" else "●", color = Accent, fontSize = 22.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(chat.optString("title").ifBlank { "Чат" } + if (chat.optInt("_pinned") == 1) "  📌" else "", color = Ink, fontWeight = FontWeight.SemiBold)
+                Text(chat.optString("about").ifBlank { when (chat.optString("type")) { "channel" -> "Канал"; "group" -> "Группа"; else -> "Личный чат" } }, color = Dim, fontSize = 12.sp, maxLines = 1)
+            }
+            Text("›", color = Dim, fontSize = 24.sp)
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(chat.optString("title").ifBlank { "Чат" }, color = Ink, fontWeight = FontWeight.SemiBold)
-            Text(chat.optString("about").ifBlank { when (chat.optString("type")) { "channel" -> "Канал"; "group" -> "Группа"; else -> "Личный чат" } }, color = Dim, fontSize = 12.sp, maxLines = 1)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { onPin(chat.optInt("_pinned") != 1) }) { Text(if (chat.optInt("_pinned") == 1) "Открепить" else "Закрепить", color = Accent, fontSize = 10.sp) }
+            TextButton(onClick = { onArchive(chat.optInt("_archived") != 1) }) { Text(if (chat.optInt("_archived") == 1) "Вернуть" else "В архив", color = Dim, fontSize = 10.sp) }
+            TextButton(onClick = { onMute(chat.optInt("_muted") != 1) }) { Text(if (chat.optInt("_muted") == 1) "Со звуком" else "Без звука", color = Dim, fontSize = 10.sp) }
         }
-        Text("›", color = Dim, fontSize = 24.sp)
     }
 }
 
