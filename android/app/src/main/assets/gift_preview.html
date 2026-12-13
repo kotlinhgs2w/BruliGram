@@ -24,6 +24,9 @@ body{display:grid;place-items:center}
 window.renderGift = function(gift) {
   document.getElementById('art').innerHTML = window.GiftArt.render(gift, 180, false);
 };
+window.renderSticker = function(id) {
+  document.getElementById('art').innerHTML = window.GiftArt.sticker(id);
+};
 </script>
 </body>
 </html>
