@@ -401,6 +401,9 @@ object BruliApi {
         get("tx", session, "user_id" to "eq.${session.internalId}",
             "select" to "id,delta,reason,created", "order" to "id.desc", "limit" to "50")
 
+    fun giftById(session: BgSession, giftId: Long): JSONObject? =
+        get("gifts", session, "id" to "eq.$giftId", "select" to "*").firstOrNull()
+
     fun collection(session: BgSession): List<JSONObject> =
         get("gifts", session, "owner" to "eq.${session.internalId}", "select" to "*", "order" to "id.desc")
 
