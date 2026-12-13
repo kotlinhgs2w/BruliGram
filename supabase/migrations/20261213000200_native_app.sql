@@ -1,0 +1,326 @@
+-- Native Kotlin client access layer. Run after 20261213000100_bruligram_runtime.sql.
+-- All writes are authenticated and scoped to the Supabase Auth identity.
+create or replace function public.current_bruli_user_id()
+returns bigint language sql stable security definer
+set search_path = public
+as $$
+  select id from public.users where supabase_uid = auth.uid() limit 1
+$$;
+
+create or replace function public.is_bruli_admin()
+returns boolean language sql stable security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.admin_roles
+    where user_id = public.current_bruli_user_id()
+      and role in ('owner','admin','moderator')
+  )
+$$;
+
+create or replace function public.is_chat_member(p_chat_id bigint)
+returns boolean language sql stable security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.members
+    where chat_id = p_chat_id and user_id = public.current_bruli_user_id()
+  )
+$$;
+
+create or replace function public.is_chat_admin(p_chat_id bigint)
+returns boolean language sql stable security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.chats c
+    left join public.members m on m.chat_id = c.id and m.user_id = public.current_bruli_user_id()
+    where c.id = p_chat_id
+      and (c.owner = public.current_bruli_user_id() or m.role in ('owner','admin'))
+  )
+$$;
+
+create or replace function public.handle_bruligram_auth_user()
+returns trigger language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_login text;
+  v_name text;
+begin
+  v_login := lower(coalesce(new.raw_user_meta_data ->> 'login', split_part(coalesce(new.email,''), '@', 1)));
+  if v_login !~ '^[a-z][a-z0-9_]{2,31}$' then
+    v_login := 'user_' || substr(replace(new.id::text, '-', ''), 1, 12);
+  end if;
+  if exists (select 1 from public.users where login = v_login and supabase_uid is distinct from new.id) then
+    v_login := left(v_login, 22) || '_' || substr(replace(new.id::text, '-', ''), 1, 8);
+  end if;
+  v_name := left(coalesce(nullif(new.raw_user_meta_data ->> 'name',''), v_login), 64);
+  insert into public.users(login, name, email, supabase_uid, stars, created, last_seen)
+  values(v_login, v_name, new.email, new.id, 5000, extract(epoch from now())::bigint, extract(epoch from now())::bigint)
+  on conflict (supabase_uid) do update set email = excluded.email;
+  return new;
+end
+$$;
+
+drop trigger if exists bruligram_auth_user_created on auth.users;
+create trigger bruligram_auth_user_created
+after insert on auth.users
+for each row execute function public.handle_bruligram_auth_user();
+
+create or replace function public.open_private_chat(p_other_user_id bigint)
+returns bigint language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_me bigint := public.current_bruli_user_id();
+  v_chat_id bigint;
+  v_title text;
+begin
+  if v_me is null then raise exception 'Профиль не найден'; end if;
+  if p_other_user_id = v_me or not exists(select 1 from public.users where id=p_other_user_id) then
+    raise exception 'Пользователь не найден';
+  end if;
+  select c.id into v_chat_id
+  from public.chats c
+  where c.type='private'
+    and exists(select 1 from public.members a where a.chat_id=c.id and a.user_id=v_me)
+    and exists(select 1 from public.members b where b.chat_id=c.id and b.user_id=p_other_user_id)
+  limit 1;
+  if v_chat_id is not null then return v_chat_id; end if;
+  select name into v_title from public.users where id=p_other_user_id;
+  insert into public.chats(type,title,owner,created)
+  values('private', coalesce(v_title,''), v_me, extract(epoch from now())::bigint)
+  returning id into v_chat_id;
+  insert into public.members(chat_id,user_id,role) values
+    (v_chat_id,v_me,'owner'),(v_chat_id,p_other_user_id,'member');
+  return v_chat_id;
+end
+$$;
+
+create or replace function public.buy_gift(p_gift_id bigint)
+returns void language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_buyer bigint := public.current_bruli_user_id();
+  v_seller bigint;
+  v_price bigint;
+begin
+  if v_buyer is null then raise exception 'Профиль не найден'; end if;
+  select owner, price into v_seller, v_price
+  from public.gifts where id=p_gift_id for update;
+  if not found or v_price is null or v_price <= 0 then raise exception 'Лот уже недоступен'; end if;
+  if v_seller = v_buyer then raise exception 'Нельзя купить собственный NFT'; end if;
+  update public.users set stars=stars-v_price where id=v_buyer and stars>=v_price;
+  if not found then raise exception 'Недостаточно Брюли'; end if;
+  update public.users set stars=stars+v_price where id=v_seller;
+  update public.gifts set owner=v_buyer, price=0, pinned=0 where id=p_gift_id;
+  insert into public.tx(user_id,delta,reason,created) values
+    (v_buyer,-v_price,'Покупка NFT #'||p_gift_id,extract(epoch from now())::bigint),
+    (v_seller,v_price,'Продажа NFT #'||p_gift_id,extract(epoch from now())::bigint);
+  insert into public.gift_history(gift_id,from_user,to_user,action,price,created)
+  values(p_gift_id,v_seller,v_buyer,'market_sale',v_price,extract(epoch from now())::bigint);
+end
+$$;
+
+create or replace function public.claim_daily_bruli()
+returns bigint language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_user bigint := public.current_bruli_user_id();
+  v_now bigint := extract(epoch from now())::bigint;
+  v_last bigint;
+begin
+  select last_daily into v_last from public.users where id=v_user for update;
+  if v_user is null then raise exception 'Профиль не найден'; end if;
+  if coalesce(v_last,0) > v_now - 86400 then raise exception 'Ежедневный бонус уже получен'; end if;
+  update public.users set stars=stars+500,last_daily=v_now where id=v_user;
+  insert into public.tx(user_id,delta,reason,created) values(v_user,500,'Ежедневный бонус',v_now);
+  return 500;
+end
+$$;
+
+-- Supabase Data API permissions.
+grant usage on schema public to authenticated;
+grant select on public.users, public.chats, public.members, public.messages,
+  public.scheduled, public.hidden, public.reactions, public.votes, public.files,
+  public.folders, public.gifts, public.names, public.stories, public.story_views,
+  public.blocks, public.tx, public.gift_history, public.user_badges,
+  public.admin_roles, public.freezes, public.audit_log to authenticated;
+grant insert on public.chats, public.members, public.messages, public.scheduled,
+  public.hidden, public.reactions, public.votes, public.files, public.folders,
+  public.stories, public.story_views, public.blocks to authenticated;
+grant update(title,about,avatar,username) on public.chats to authenticated;
+grant update(role,pinned,muted,archived,last_read) on public.members to authenticated;
+grant update(text,edited,pinned) on public.messages to authenticated;
+grant update(name,bio,avatar) on public.users to authenticated;
+grant update(pinned,hidden) on public.gifts to authenticated;
+grant delete on public.messages, public.hidden, public.reactions, public.votes,
+  public.folders, public.stories, public.story_views, public.blocks to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+
+revoke all on function public.current_bruli_user_id() from public;
+revoke all on function public.is_bruli_admin() from public;
+revoke all on function public.is_chat_member(bigint) from public;
+revoke all on function public.is_chat_admin(bigint) from public;
+revoke all on function public.open_private_chat(bigint) from public;
+revoke all on function public.buy_gift(bigint) from public;
+revoke all on function public.claim_daily_bruli() from public;
+grant execute on function public.current_bruli_user_id() to authenticated;
+grant execute on function public.is_bruli_admin() to authenticated;
+grant execute on function public.is_chat_member(bigint) to authenticated;
+grant execute on function public.is_chat_admin(bigint) to authenticated;
+grant execute on function public.open_private_chat(bigint) to authenticated;
+grant execute on function public.buy_gift(bigint) to authenticated;
+grant execute on function public.claim_daily_bruli() to authenticated;
+
+-- Profile visibility is public to signed-in users; only safe profile fields are writable.
+drop policy if exists bruli_users_read on public.users;
+create policy bruli_users_read on public.users for select to authenticated using (true);
+drop policy if exists bruli_users_update_self on public.users;
+create policy bruli_users_update_self on public.users for update to authenticated
+using (supabase_uid=auth.uid()) with check (supabase_uid=auth.uid());
+
+drop policy if exists bruli_chats_read on public.chats;
+create policy bruli_chats_read on public.chats for select to authenticated
+using (public.is_chat_member(id) or (type='channel' and username is not null));
+drop policy if exists bruli_chats_create on public.chats;
+create policy bruli_chats_create on public.chats for insert to authenticated
+with check (owner=public.current_bruli_user_id());
+drop policy if exists bruli_chats_update on public.chats;
+create policy bruli_chats_update on public.chats for update to authenticated
+using (public.is_chat_admin(id)) with check (public.is_chat_admin(id));
+
+drop policy if exists bruli_members_read on public.members;
+create policy bruli_members_read on public.members for select to authenticated
+using (user_id=public.current_bruli_user_id() or public.is_chat_member(chat_id));
+drop policy if exists bruli_members_insert on public.members;
+create policy bruli_members_insert on public.members for insert to authenticated
+with check (user_id=public.current_bruli_user_id() or public.is_chat_admin(chat_id));
+drop policy if exists bruli_members_update on public.members;
+create policy bruli_members_update on public.members for update to authenticated
+using (user_id=public.current_bruli_user_id() or public.is_chat_admin(chat_id))
+with check (user_id=public.current_bruli_user_id() or public.is_chat_admin(chat_id));
+drop policy if exists bruli_members_delete on public.members;
+create policy bruli_members_delete on public.members for delete to authenticated
+using (user_id=public.current_bruli_user_id() or public.is_chat_admin(chat_id));
+
+drop policy if exists bruli_messages_read on public.messages;
+create policy bruli_messages_read on public.messages for select to authenticated
+using (public.is_chat_member(chat_id) and not exists(
+  select 1 from public.hidden h where h.message_id=id and h.user_id=public.current_bruli_user_id()
+));
+drop policy if exists bruli_messages_insert on public.messages;
+create policy bruli_messages_insert on public.messages for insert to authenticated
+with check (sender=public.current_bruli_user_id() and public.is_chat_member(chat_id)
+  and (not exists(select 1 from public.chats c where c.id=chat_id and c.type='channel')
+       or public.is_chat_admin(chat_id)));
+drop policy if exists bruli_messages_update on public.messages;
+create policy bruli_messages_update on public.messages for update to authenticated
+using (sender=public.current_bruli_user_id() or public.is_chat_admin(chat_id))
+with check (sender=public.current_bruli_user_id() or public.is_chat_admin(chat_id));
+drop policy if exists bruli_messages_delete on public.messages;
+create policy bruli_messages_delete on public.messages for delete to authenticated
+using (sender=public.current_bruli_user_id() or public.is_chat_admin(chat_id));
+
+drop policy if exists bruli_scheduled_access on public.scheduled;
+create policy bruli_scheduled_access on public.scheduled for all to authenticated
+using (sender=public.current_bruli_user_id() and public.is_chat_member(chat_id))
+with check (sender=public.current_bruli_user_id() and public.is_chat_member(chat_id));
+drop policy if exists bruli_hidden_access on public.hidden;
+create policy bruli_hidden_access on public.hidden for all to authenticated
+using (user_id=public.current_bruli_user_id()) with check (user_id=public.current_bruli_user_id());
+drop policy if exists bruli_reactions_access on public.reactions;
+create policy bruli_reactions_access on public.reactions for all to authenticated
+using (user_id=public.current_bruli_user_id() and exists(select 1 from public.messages m where m.id=message_id and public.is_chat_member(m.chat_id)))
+with check (user_id=public.current_bruli_user_id() and exists(select 1 from public.messages m where m.id=message_id and public.is_chat_member(m.chat_id)));
+drop policy if exists bruli_votes_access on public.votes;
+create policy bruli_votes_access on public.votes for all to authenticated
+using (user_id=public.current_bruli_user_id() and exists(select 1 from public.messages m where m.id=message_id and public.is_chat_member(m.chat_id)))
+with check (user_id=public.current_bruli_user_id() and exists(select 1 from public.messages m where m.id=message_id and public.is_chat_member(m.chat_id)));
+
+drop policy if exists bruli_files_read on public.files;
+create policy bruli_files_read on public.files for select to authenticated
+using (owner=public.current_bruli_user_id() or exists(
+  select 1 from public.messages m where m.file_id=id and public.is_chat_member(m.chat_id)
+));
+drop policy if exists bruli_files_insert on public.files;
+create policy bruli_files_insert on public.files for insert to authenticated
+with check (owner=public.current_bruli_user_id());
+drop policy if exists bruli_files_delete on public.files;
+create policy bruli_files_delete on public.files for delete to authenticated
+using (owner=public.current_bruli_user_id());
+
+drop policy if exists bruli_folders_access on public.folders;
+create policy bruli_folders_access on public.folders for all to authenticated
+using (user_id=public.current_bruli_user_id()) with check (user_id=public.current_bruli_user_id());
+
+drop policy if exists bruli_gifts_read on public.gifts;
+create policy bruli_gifts_read on public.gifts for select to authenticated using (true);
+drop policy if exists bruli_gifts_update_self on public.gifts;
+create policy bruli_gifts_update_self on public.gifts for update to authenticated
+using (owner=public.current_bruli_user_id()) with check (owner=public.current_bruli_user_id());
+drop policy if exists bruli_gifts_insert_admin on public.gifts;
+create policy bruli_gifts_insert_admin on public.gifts for insert to authenticated
+with check (public.is_bruli_admin());
+
+drop policy if exists bruli_names_read on public.names;
+create policy bruli_names_read on public.names for select to authenticated using (true);
+drop policy if exists bruli_stories_read on public.stories;
+create policy bruli_stories_read on public.stories for select to authenticated using (true);
+drop policy if exists bruli_stories_insert on public.stories;
+create policy bruli_stories_insert on public.stories for insert to authenticated
+with check (user_id=public.current_bruli_user_id());
+drop policy if exists bruli_stories_update on public.stories;
+create policy bruli_stories_update on public.stories for update to authenticated
+using (user_id=public.current_bruli_user_id()) with check (user_id=public.current_bruli_user_id());
+drop policy if exists bruli_stories_delete on public.stories;
+create policy bruli_stories_delete on public.stories for delete to authenticated
+using (user_id=public.current_bruli_user_id());
+
+drop policy if exists bruli_story_views_access on public.story_views;
+create policy bruli_story_views_access on public.story_views for all to authenticated
+using (user_id=public.current_bruli_user_id()) with check (user_id=public.current_bruli_user_id());
+drop policy if exists bruli_blocks_access on public.blocks;
+create policy bruli_blocks_access on public.blocks for all to authenticated
+using (user_id=public.current_bruli_user_id()) with check (user_id=public.current_bruli_user_id());
+
+drop policy if exists bruli_tx_read on public.tx;
+create policy bruli_tx_read on public.tx for select to authenticated
+using (user_id=public.current_bruli_user_id());
+drop policy if exists bruli_gift_history_read on public.gift_history;
+create policy bruli_gift_history_read on public.gift_history for select to authenticated
+using (from_user=public.current_bruli_user_id() or to_user=public.current_bruli_user_id()
+  or exists(select 1 from public.gifts g where g.id=gift_id and g.owner=public.current_bruli_user_id()));
+drop policy if exists bruli_badges_read on public.user_badges;
+create policy bruli_badges_read on public.user_badges for select to authenticated using (true);
+drop policy if exists bruli_admin_roles_read on public.admin_roles;
+create policy bruli_admin_roles_read on public.admin_roles for select to authenticated
+using (user_id=public.current_bruli_user_id() or public.is_bruli_admin());
+drop policy if exists bruli_freezes_read on public.freezes;
+create policy bruli_freezes_read on public.freezes for select to authenticated
+using (user_id=public.current_bruli_user_id() or public.is_bruli_admin());
+drop policy if exists bruli_audit_read on public.audit_log;
+create policy bruli_audit_read on public.audit_log for select to authenticated
+using (public.is_bruli_admin());
+
+-- A private media bucket; object names begin with the numeric owner ID.
+insert into storage.buckets(id,name,public,file_size_limit)
+values('bruligram-media','bruligram-media',false,26214400)
+on conflict (id) do update set public=false,file_size_limit=26214400;
+
+drop policy if exists bruli_storage_read on storage.objects;
+create policy bruli_storage_read on storage.objects for select to authenticated
+using (bucket_id='bruligram-media' and (storage.foldername(name))[1]=public.current_bruli_user_id()::text);
+drop policy if exists bruli_storage_insert on storage.objects;
+create policy bruli_storage_insert on storage.objects for insert to authenticated
+with check (bucket_id='bruligram-media' and (storage.foldername(name))[1]=public.current_bruli_user_id()::text);
+drop policy if exists bruli_storage_update on storage.objects;
+create policy bruli_storage_update on storage.objects for update to authenticated
+using (bucket_id='bruligram-media' and (storage.foldername(name))[1]=public.current_bruli_user_id()::text)
+with check (bucket_id='bruligram-media' and (storage.foldername(name))[1]=public.current_bruli_user_id()::text);
+drop policy if exists bruli_storage_delete on storage.objects;
+create policy bruli_storage_delete on storage.objects for delete to authenticated
+using (bucket_id='bruligram-media' and (storage.foldername(name))[1]=public.current_bruli_user_id()::text);
