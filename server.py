@@ -13,6 +13,8 @@ import sqlite3
 import ssl
 import threading
 import time
+import urllib.error
+import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -195,6 +197,15 @@ class App:
         user_columns = {r["name"] for r in self.db.execute("PRAGMA table_info(users)")}
         if "verified" not in user_columns:
             self.db.execute("ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0")
+        if "email" not in user_columns:
+            self.db.execute("ALTER TABLE users ADD COLUMN email TEXT")
+        if "supabase_uid" not in user_columns:
+            self.db.execute("ALTER TABLE users ADD COLUMN supabase_uid TEXT")
+        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(email) WHERE email IS NOT NULL")
+        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_supabase_uid_unique ON users(supabase_uid) WHERE supabase_uid IS NOT NULL")
+        self.supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
+        self.supabase_anon_key = os.environ.get("SUPABASE_ANON_KEY", "")
+        self.supabase_auth_enabled = bool(self.supabase_url and self.supabase_anon_key)
         gift_columns = {r["name"] for r in self.db.execute("PRAGMA table_info(gifts)")}
         if "rarity" not in gift_columns:
             self.db.execute("ALTER TABLE gifts ADD COLUMN rarity TEXT NOT NULL DEFAULT 'Common'")
@@ -451,7 +462,70 @@ class App:
                        hashlib.sha256(token.encode()).hexdigest(), now() - 30 * 86400)
         return row[0] if row else None
 
+    def supabase_auth_request(self, endpoint, payload):
+        if not self.supabase_auth_enabled:
+            raise ApiError("Supabase не настроен: добавьте SUPABASE_URL и SUPABASE_ANON_KEY", 503)
+        body = json.dumps(payload).encode("utf-8")
+        request = urllib.request.Request(
+            self.supabase_url + "/auth/v1/" + endpoint,
+            data=body,
+            headers={"apikey": self.supabase_anon_key, "Authorization": "Bearer " + self.supabase_anon_key,
+                     "Content-Type": "application/json"},
+            method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            try:
+                error = json.loads(exc.read().decode("utf-8"))
+                message = error.get("msg") or error.get("message") or error.get("error_description") or "ошибка Supabase Auth"
+            except (ValueError, UnicodeDecodeError):
+                message = "Supabase Auth отклонил запрос"
+            if exc.code == 400 and "already registered" in str(message).lower():
+                raise ApiError("Этот адрес уже зарегистрирован. Войдите в аккаунт.", 409)
+            if exc.code in (400, 422) and ("password" in str(message).lower() or "weak" in str(message).lower()):
+                raise ApiError("Пароль слишком простой или не соответствует требованиям Supabase", 400)
+            raise ApiError(str(message)[:240], 401 if exc.code in (400, 401, 403) else 502)
+        except (urllib.error.URLError, TimeoutError):
+            raise ApiError("Не удалось связаться с Supabase. Проверьте подключение и настройки проекта.", 503)
+
+    def local_user_for_supabase(self, auth_user, email, display_name=""):
+        auth_id = auth_user.get("id")
+        if not auth_id:
+            raise ApiError("Supabase не вернул идентификатор аккаунта", 502)
+        row = self.one("SELECT id FROM users WHERE supabase_uid=?", auth_id)
+        if row:
+            self.run("UPDATE users SET email=? WHERE id=?", email, row["id"])
+            return row["id"]
+        meta = auth_user.get("user_metadata") or auth_user.get("userMetadata") or {}
+        name = (display_name or meta.get("name") or meta.get("display_name") or email.split("@", 1)[0])[:64].strip()
+        if not name:
+            name = "Пользователь"
+        login = "u" + secrets.token_hex(12)
+        uid = self.run(
+            "INSERT INTO users(login,name,stars,last_seen,created,email,supabase_uid) VALUES(?,?,?,?,?,?,?)",
+            login, name, START_STARS, now(), now(), email, auth_id).lastrowid
+        if self.one("SELECT 1 FROM admin_roles LIMIT 1") is None:
+            self.run("INSERT INTO admin_roles(user_id,role,created) VALUES(?,'owner',?)", uid, now())
+        chat_id = self.run("INSERT INTO chats(type,title,owner,created) VALUES('saved','Избранное',?,?)",
+                           uid, now()).lastrowid
+        self.run("INSERT INTO members(chat_id,user_id,role) VALUES(?,?,'owner')", chat_id, uid)
+        return uid
+
     def register(self, data):
+        if self.supabase_auth_enabled:
+            email = need_str(data, "email", 254, 5).lower()
+            password = need_str(data, "password", 128, 8)
+            if not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", email):
+                raise ApiError("Введите адрес электронной почты в формате name@example.com")
+            display_name = need_str(data, "name", 64, 0, "")
+            result = self.supabase_auth_request("signup", {
+                "email": email, "password": password, "data": {"name": display_name}})
+            auth_user = result.get("user") or {}
+            if not result.get("access_token") or not auth_user.get("id"):
+                raise ApiError("Supabase не выдал сессию. Отключите Confirm email в настройках Email-провайдера.", 503)
+            uid = self.local_user_for_supabase(auth_user, email, display_name)
+            return self.new_session(uid)
         login = need_str(data, "login", 32).lower()
         password = need_str(data, "password", 128, 8)
         name = need_str(data, "name", 64, 1)
@@ -470,10 +544,21 @@ class App:
         return self.new_session(uid)
 
     def login(self, data):
+        if self.supabase_auth_enabled:
+            email = need_str(data, "email", 254, 5).lower()
+            password = need_str(data, "password", 128, 1)
+            if not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", email):
+                raise ApiError("Введите корректную электронную почту")
+            result = self.supabase_auth_request("token?grant_type=password", {"email": email, "password": password})
+            auth_user = result.get("user") or {}
+            if not auth_user.get("id"):
+                raise ApiError("Supabase не вернул пользователя", 502)
+            uid = self.local_user_for_supabase(auth_user, email)
+            return self.new_session(uid)
         login = need_str(data, "login", 32).lower()
         password = need_str(data, "password", 128, 1)
         u = self.one("SELECT * FROM users WHERE login=?", login)
-        if not u:  # an owned, active collectible username or number also signs in its owner
+        if not u:
             u = self.one("SELECT u.* FROM names n JOIN users u ON u.id=n.owner WHERE n.value=? AND n.active=1",
                          login)
         if not u or not hmac.compare_digest(hash_password(password, u["salt"]), u["pw"]):
@@ -1377,6 +1462,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_get(self):
         path = unquote(urlparse(self.path).path)
+        if path == "/api/config":
+            return self.reply(200, {"supabase_auth": self.app.supabase_auth_enabled})
         if path == "/api/events":
             return self.stream(self.user())
         if path.startswith("/files/") and path[7:].isdigit():
