@@ -974,3 +974,46 @@ grant execute on function public.set_name_sale(bigint,bigint,integer) to authent
 grant execute on function public.toggle_name(bigint,boolean) to authenticated;
 grant execute on function public.mint_name(text) to authenticated;
 grant execute on function public.settle_name_auctions() to authenticated;
+
+-- Keep sensitive membership roles and message pin state behind validated RPCs.
+revoke update(pinned) on public.messages from authenticated;
+grant update(text,edited) on public.messages to authenticated;
+revoke update(role) on public.members from authenticated;
+grant update(pinned,muted,archived,last_read) on public.members to authenticated;
+
+create or replace function public.pin_message(p_message_id bigint,p_on boolean)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_user bigint:=public.current_bruli_user_id(); v_chat bigint; v_type text;
+begin
+  select m.chat_id,c.type into v_chat,v_type
+  from public.messages m join public.chats c on c.id=m.chat_id
+  where m.id=p_message_id;
+  if not found or not public.is_chat_member(v_chat) then raise exception 'Сообщение не найдено'; end if;
+  if v_type in ('group','channel') and not public.is_chat_admin(v_chat) then
+    raise exception 'Закреплять сообщения может только администратор';
+  end if;
+  update public.messages set pinned=case when p_on then 1 else 0 end where id=p_message_id;
+end
+$$;
+
+create or replace function public.set_chat_member_role(p_chat_id bigint,p_target_user_id bigint,p_role text)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_user bigint:=public.current_bruli_user_id(); v_owner bigint; v_current text;
+begin
+  if not public.is_chat_admin(p_chat_id) then raise exception 'Недостаточно прав'; end if;
+  select owner into v_owner from public.chats where id=p_chat_id;
+  select role into v_current from public.members where chat_id=p_chat_id and user_id=p_target_user_id;
+  if v_current is null then raise exception 'Участник не найден'; end if;
+  if p_target_user_id=v_owner or p_role='owner' then raise exception 'Нельзя менять владельца'; end if;
+  if p_role not in ('member','admin') then raise exception 'Неверная роль'; end if;
+  if v_user<>v_owner and (p_role='admin' or v_current='admin') then raise exception 'Назначать администраторов может только владелец'; end if;
+  update public.members set role=p_role where chat_id=p_chat_id and user_id=p_target_user_id;
+end
+$$;
+
+revoke all on function public.pin_message(bigint,boolean) from public;
+revoke all on function public.set_chat_member_role(bigint,bigint,text) from public;
+grant execute on function public.pin_message(bigint,boolean) to authenticated;
+grant execute on function public.set_chat_member_role(bigint,bigint,text) to authenticated;
