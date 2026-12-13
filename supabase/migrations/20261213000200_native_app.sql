@@ -886,7 +886,7 @@ begin
   from public.names where id=p_id for update;
   if not found or v_end is null or v_end<=v_now or v_owner=v_user then raise exception 'Аукцион недоступен'; end if;
   v_min:=case when v_top is null then v_price else v_top+greatest(1,v_top/20) end;
-  if p_amount<v_min or p_amount>1000000000 then raise exception 'Минимальная ставка: '||v_min; end if;
+  if p_amount<v_min or p_amount>1000000000 then raise exception 'Минимальная ставка: %', v_min; end if;
   if v_bidder is not null then
     update public.users set stars=stars+v_top where id=v_bidder;
     insert into public.tx(user_id,delta,reason,created) values(v_bidder,v_top,'Возврат ставки: '||v_value,v_now);
