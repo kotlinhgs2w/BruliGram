@@ -359,33 +359,51 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
 @Composable
 private fun SearchScreen(session: BgSession, onOpen: (JSONObject) -> Unit) {
     var query by remember { mutableStateOf("") }
-    var users by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var mode by remember { mutableStateOf("Люди") }
+    var results by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Поиск людей", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        BgField(query, { query = it }, "Имя или @username")
+        Text("Поиск", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = mode == "Люди", onClick = { mode = "Люди"; results = emptyList() }, label = { Text("Люди") })
+            FilterChip(selected = mode == "Каналы", onClick = { mode = "Каналы"; results = emptyList() }, label = { Text("Каналы") })
+        }
+        BgField(query, { query = it }, if (mode == "Люди") "Имя или @username" else "Название или @канал")
         Spacer(Modifier.height(8.dp))
-        Button(onClick = {
+        Button(enabled = !busy && query.trim().length >= 2, onClick = {
             scope.launch {
-                try { users = withContext(Dispatchers.IO) { BruliApi.searchUsers(session, query.trim()) }; error = "" }
-                catch (e: Exception) { error = e.message ?: "Ошибка поиска" }
+                busy = true
+                try {
+                    results = withContext(Dispatchers.IO) {
+                        if (mode == "Люди") BruliApi.searchUsers(session, query.trim())
+                        else BruliApi.searchPublicChannels(session, query.trim())
+                    }
+                    error = ""
+                } catch (e: Exception) { error = e.message ?: "Ошибка поиска" }
+                finally { busy = false }
             }
-        }, enabled = query.trim().length >= 2, colors = ButtonDefaults.buttonColors(containerColor = Accent)) { Text("Найти") }
+        }, colors = ButtonDefaults.buttonColors(containerColor = Accent)) { Text(if (busy) "Поиск…" else "Найти") }
         if (error.isNotBlank()) Text(error, color = Color(0xFFFF7185))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(users) { user ->
+            items(results) { result ->
                 Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(user.optString("name"), color = Ink, fontWeight = FontWeight.SemiBold)
-                        Text("@${user.optString("login")}", color = Dim, fontSize = 12.sp)
+                        Text(if (mode == "Люди") result.optString("name") else result.optString("title"), color = Ink, fontWeight = FontWeight.SemiBold)
+                        Text(if (mode == "Люди") "@${result.optString("login")}" else "@${result.optString("username")} · канал", color = Dim, fontSize = 12.sp)
                     }
                     TextButton(onClick = {
                         scope.launch {
-                            try { onOpen(withContext(Dispatchers.IO) { BruliApi.openPrivate(session, user.optLong("id")) }) }
-                            catch (e: Exception) { error = e.message ?: "Не удалось открыть чат" }
+                            try {
+                                if (mode == "Люди") onOpen(withContext(Dispatchers.IO) { BruliApi.openPrivate(session, result.optLong("id")) })
+                                else {
+                                    withContext(Dispatchers.IO) { BruliApi.joinChat(session, result.optLong("id")) }
+                                    onOpen(result)
+                                }
+                            } catch (e: Exception) { error = e.message ?: "Не удалось выполнить действие" }
                         }
-                    }) { Text("Написать", color = Accent) }
+                    }) { Text(if (mode == "Люди") "Написать" else "Подписаться", color = Accent) }
                 }
             }
         }
