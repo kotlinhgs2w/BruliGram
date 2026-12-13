@@ -701,6 +701,11 @@ private fun SearchScreen(session: BgSession, onOpen: (JSONObject) -> Unit) {
     var mode by remember { mutableStateOf("Люди") }
     var results by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var selectedUser by remember { mutableStateOf<JSONObject?>(null) }
+    var giftTarget by remember { mutableStateOf<JSONObject?>(null) }
+    var giftCatalog by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var giftKind by remember { mutableStateOf("") }
+    var giftNote by remember { mutableStateOf("") }
+    var giftAnonymous by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -764,15 +769,60 @@ private fun SearchScreen(session: BgSession, onOpen: (JSONObject) -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val user = selectedUser!!
-                    scope.launch {
-                        try { onOpen(withContext(Dispatchers.IO) { BruliApi.openPrivate(session, user.optLong("id")) }); selectedUser = null }
-                        catch (e: Exception) { error = e.message ?: "Не удалось открыть чат" }
-                    }
-                }) { Text("Написать") }
+                Row {
+                    TextButton(onClick = {
+                        val user = selectedUser!!
+                        scope.launch {
+                            try {
+                                giftCatalog = withContext(Dispatchers.IO) { BruliApi.shop(session) }
+                                giftKind = giftCatalog.firstOrNull()?.optString("kind").orEmpty()
+                                giftTarget = user; selectedUser = null
+                            } catch (e: Exception) { error = e.message ?: "Не удалось загрузить каталог подарков" }
+                        }
+                    }) { Text("Подарить", color = Color(0xFFFFD36E)) }
+                    TextButton(onClick = {
+                        val user = selectedUser!!
+                        scope.launch {
+                            try { onOpen(withContext(Dispatchers.IO) { BruliApi.openPrivate(session, user.optLong("id")) }); selectedUser = null }
+                            catch (e: Exception) { error = e.message ?: "Не удалось открыть чат" }
+                        }
+                    }) { Text("Написать") }
+                }
             },
             dismissButton = { TextButton(onClick = { selectedUser = null }) { Text("Закрыть") } }
+        )
+    }
+    if (giftTarget != null) {
+        AlertDialog(
+            onDismissRequest = { giftTarget = null },
+            title = { Text("Подарок для @${giftTarget?.optString("login")}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LazyColumn(Modifier.heightIn(max = 220.dp)) {
+                        items(giftCatalog) { item ->
+                            TextButton(onClick = { giftKind = item.optString("kind") }) {
+                                Text((if (giftKind == item.optString("kind")) "✓ " else "") + item.optString("title") + " · " + item.optLong("base_price") + " Брюли", color = if (giftKind == item.optString("kind")) Accent else Ink)
+                            }
+                        }
+                    }
+                    OutlinedTextField(value = giftNote, onValueChange = { giftNote = it.take(128) }, label = { Text("Подпись к подарку") })
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = giftAnonymous, onCheckedChange = { giftAnonymous = it })
+                        Text("Анонимно", color = Ink)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = giftKind.isNotBlank(), onClick = {
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { BruliApi.sendRegularGift(session, giftTarget!!.optLong("id"), giftKind, giftNote, giftAnonymous) }
+                            error = "Подарок отправлен"; giftTarget = null; giftNote = ""; giftAnonymous = false
+                        } catch (e: Exception) { error = e.message ?: "Не удалось отправить подарок" }
+                    }
+                }) { Text("Отправить") }
+            },
+            dismissButton = { TextButton(onClick = { giftTarget = null }) { Text("Отмена") } }
         )
     }
 }
