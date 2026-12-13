@@ -233,6 +233,22 @@ object BruliApi {
         return row.optLong("id")
     }
 
+    fun downloadFile(session: BgSession, fileId: Long): ByteArray {
+        val file = get("files", session, "id" to "eq.$fileId", "select" to "name,mime,path").firstOrNull()
+            ?: throw IOException("Файл не найден или нет доступа")
+        val path = file.optString("path")
+        val encoded = path.split("/").joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        val request = Request.Builder()
+            .url("$baseUrl/storage/v1/object/authenticated/bruligram-media/$encoded")
+            .header("apikey", apiKey)
+            .header("Authorization", "Bearer ${session.accessToken}")
+            .get().build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Не удалось скачать файл: ${response.code}")
+            return response.body?.bytes() ?: throw IOException("Пустой файл")
+        }
+    }
+
     fun sendFileMessage(session: BgSession, chatId: Long, fileId: Long, mime: String, caption: String = "") {
         val kind = when {
             mime.startsWith("image/") -> "photo"
