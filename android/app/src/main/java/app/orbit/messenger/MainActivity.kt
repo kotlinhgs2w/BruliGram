@@ -836,6 +836,8 @@ private fun NftScreen(session: BgSession, refresh: Int) {
     var reload by remember { mutableIntStateOf(0) }
     var sellGift by remember { mutableStateOf<JSONObject?>(null) }
     var sellPrice by remember { mutableStateOf("") }
+    var transferGift by remember { mutableStateOf<JSONObject?>(null) }
+    var transferUsername by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     LaunchedEffect(mode, refresh, reload) {
         try {
@@ -906,6 +908,7 @@ private fun NftScreen(session: BgSession, refresh: Int) {
                                         }
                                     }) { Text(if (gift.optInt("pinned") == 1) "Открепить" else "Закрепить", color = Accent) }
                                     if (gift.optLong("serial") > 0) TextButton(onClick = { sellGift = gift; sellPrice = gift.optLong("price").takeIf { it > 0 }?.toString().orEmpty() }) { Text("Продать", color = Accent) }
+                                    if (gift.optLong("serial") > 0) TextButton(onClick = { transferGift = gift; transferUsername = "" }) { Text("Передать", color = Accent) }
                                     if (gift.optLong("serial") == 0L && gift.optLong("sender") > 0) TextButton(onClick = {
                                         scope.launch {
                                             try { withContext(Dispatchers.IO) { BruliApi.upgradeGift(session, gift.optLong("id")) }; reload++; error = "Подарок стал NFT" }
@@ -925,6 +928,24 @@ private fun NftScreen(session: BgSession, refresh: Int) {
                 }
             }
         }
+    }
+    if (transferGift != null) {
+        AlertDialog(
+            onDismissRequest = { transferGift = null },
+            title = { Text("Передать NFT") },
+            text = { OutlinedTextField(value = transferUsername, onValueChange = { transferUsername = it.lowercase().removePrefix("@").filter { ch -> ch.isLetterOrDigit() || ch == '_' }.take(32) }, label = { Text("Username получателя") }) },
+            confirmButton = {
+                TextButton(enabled = transferUsername.length >= 3, onClick = {
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { BruliApi.transferGift(session, transferGift!!.optLong("id"), transferUsername) }
+                            transferGift = null; reload++; error = "NFT передан"
+                        } catch (e: Exception) { error = e.message ?: "Не удалось передать NFT" }
+                    }
+                }) { Text("Передать") }
+            },
+            dismissButton = { TextButton(onClick = { transferGift = null }) { Text("Отмена") } }
+        )
     }
     if (sellGift != null) {
         AlertDialog(
