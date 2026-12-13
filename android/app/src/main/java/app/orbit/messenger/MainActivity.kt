@@ -1259,6 +1259,9 @@ private fun AdminScreen(session: BgSession) {
                     Text("${user.optString("name")} · @${user.optString("login")}", color = Ink, fontWeight = FontWeight.Bold)
                     Text("ID ${user.optLong("id")} · ${user.optLong("stars")} Брюли · ${user.optString("admin_role").ifBlank { "пользователь" }}", color = Dim, fontSize = 12.sp)
                     if (user.optBoolean("frozen")) Text("Ограничен: ${user.optString("freeze_reason")}", color = Color(0xFFFFA86B), fontSize = 12.sp)
+                    val badges = user.optJSONArray("badges") ?: JSONArray()
+                    val hasVip = (0 until badges.length()).any { badges.optString(it) == "VIP" }
+                    if (hasVip) Text("Значок: VIP", color = Color(0xFFFFD36E), fontSize = 11.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick = {
                             scope.launch {
@@ -1298,6 +1301,14 @@ private fun AdminScreen(session: BgSession) {
                         }
                     }
                     if (role == "owner" || role == "admin") {
+                        TextButton(onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { BruliApi.adminBadge(session, user.optLong("id"), "VIP", hasVip) }
+                                    users = withContext(Dispatchers.IO) { BruliApi.adminUsers(session, query) }
+                                } catch (e: Exception) { error = e.message ?: "Не удалось изменить значок" }
+                            }
+                        }) { Text(if (hasVip) "Снять VIP" else "Выдать VIP", color = Color(0xFFFFD36E)) }
                         TextButton(onClick = {
                             scope.launch {
                                 try {
