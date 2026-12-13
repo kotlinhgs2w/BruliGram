@@ -204,7 +204,8 @@ class App:
         self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(email) WHERE email IS NOT NULL")
         self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_supabase_uid_unique ON users(supabase_uid) WHERE supabase_uid IS NOT NULL")
         self.supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
-        self.supabase_anon_key = os.environ.get("SUPABASE_ANON_KEY", "")
+        self.supabase_anon_key = (os.environ.get("SUPABASE_PUBLISHABLE_KEY", "") or
+                                  os.environ.get("SUPABASE_ANON_KEY", ""))
         self.supabase_auth_enabled = bool(self.supabase_url and self.supabase_anon_key)
         gift_columns = {r["name"] for r in self.db.execute("PRAGMA table_info(gifts)")}
         if "rarity" not in gift_columns:
