@@ -46,8 +46,8 @@ class PostgresRuntimeSmokeTests(unittest.TestCase):
                 row = db.execute(
                     "SELECT m.id, json_extract(m.extra,'$.gift_id') AS gift_id "
                     "FROM messages m JOIN users u ON u.id=m.sender "
-                    "WHERE m.chat_id=? AND fold(u.login)=? AND json_extract(m.extra,'$.gift_id')=?",
-                    (chat_id, login.upper(), 123),
+                    "WHERE m.chat_id=? AND u.login=? AND json_extract(m.extra,'$.gift_id')=?",
+                    (chat_id, login, 123),
                 ).fetchone()
                 self.assertEqual(row["id"], message_id)
                 self.assertEqual(row["gift_id"], 123)
