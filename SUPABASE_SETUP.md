@@ -1,6 +1,6 @@
 # Быстрая настройка Supabase для BruliGram
 
- > Supabase Auth подключён. Добавлен первый PostgreSQL runtime-адаптер для серверных таблиц, но он требует отдельной миграции и тестирования. SQLite-данные автоматически не копируются, а медиафайлы пока остаются локальными. Не переключайте действующий сервер до резервной копии и проверки на тестовой базе.
+ > Для нативного Kotlin-клиента добавлен прямой доступ к Supabase Auth, PostgreSQL и приватному Storage через RLS. Перед использованием выполните обе миграции ниже. Старые SQLite-данные автоматически не копируются.
 
 ## 1. Создать бесплатный проект
 
@@ -57,21 +57,27 @@ py -3 server.py --host 0.0.0.0
 
 Если экран всё ещё просит логин, сервер не получил обе переменные окружения или не был перезапущен. Если появляется сообщение про Confirm email, проверьте шаг 2.
 
-## 6. Подготовка PostgreSQL runtime (пока тестовый этап)
+## 6. Подготовить базу для нативного Kotlin-приложения
 
-В репозитории появился файл `supabase/migrations/20261213000100_bruligram_runtime.sql`. Он создаёт PostgreSQL-таблицы, соответствующие текущей структуре серверной SQLite-базы, с BIGINT ID, чтобы сохранить совместимость идентификаторов. В нём также есть функции совместимости с несколькими SQLite-запросами.
+В Supabase откройте **SQL Editor → New query**. Выполните миграции строго по порядку:
 
-**Не запускайте миграцию в рабочем проекте без резервной копии.** Сначала откройте Supabase → SQL Editor → New query, вставьте содержимое migration-файла и выполните его в отдельном тестовом проекте Supabase. Затем проверьте, что таблицы созданы без ошибок.
+1. Содержимое `supabase/migrations/20261213000100_bruligram_runtime.sql` — создаёт основные таблицы BruliGram с совместимыми идентификаторами.
+2. Содержимое `supabase/migrations/20261213000200_native_app.sql` — включает Auth-профили, RLS-политики, приватный Storage bucket, каталог NFT и защищённые RPC для покупок и административных действий.
 
-Создайте в Supabase → Storage приватный bucket с именем `bruligram-media` (Public bucket выключен).
+Вторая миграция создаёт приватный bucket `bruligram-media` автоматически. Не делайте его публичным. Первый существующий профиль получит роль Owner, если в таблице ролей ещё нет владельца; для нового проекта первый зарегистрированный аккаунт станет Owner.
 
-Для сервера предусмотрены приватные параметры:
+### Подключить APK к проекту
 
-- `SUPABASE_DB_URL` — строка подключения PostgreSQL из Supabase → Project Settings → Database → Connection string. Используйте Session pooler, если хостинг не поддерживает прямые подключения.
-- `SUPABASE_URL` и `SUPABASE_PUBLISHABLE_KEY` — параметры Auth из шага 3.
-- `SUPABASE_SERVICE_ROLE_KEY` — новый Secret key для backend Storage.
+В настройках GitHub-репозитория откройте **Settings → Secrets and variables → Actions → New repository secret**:
 
-`SUPABASE_DB_URL` содержит пароль базы данных, а `SUPABASE_SERVICE_ROLE_KEY` обходит RLS. Добавляйте оба значения только в Secrets / Environment Variables backend-хостинга. Не помещайте их в GitHub-файлы, frontend, APK или чат. Включение `SUPABASE_DB_URL` переключает сервер с локальной SQLite на PostgreSQL; если схема или Storage-ключ не настроены, сервер остановится с понятной ошибкой.
+- Name: `SUPABASE_PUBLISHABLE_KEY`
+- Secret: публичный Publishable key проекта (`sb_publishable_...`).
+
+Это публичный ключ клиента, его можно включать в APK. **Никогда не добавляйте Secret/service-role key в приложение, APK, frontend или GitHub-код.** Для нативного приложения не нужны `SUPABASE_DB_URL` и `SUPABASE_SERVICE_ROLE_KEY`: клиент обращается к Supabase с пользовательским JWT и RLS.
+
+Приложение использует уже заданный URL проекта: `https://vyandimwbexgaifbqtin.supabase.co`. Подтверждение почты должно быть отключено в Auth → Email, как описано в шаге 2.
+
+Старый Python backend всё ещё существует для веб-версии и миграции SQLite. Его приватные параметры `SUPABASE_DB_URL` и `SUPABASE_SERVICE_ROLE_KEY` нужны только если отдельно запускаете этот backend; не передавайте их Android-клиенту.
 
 Для установки драйвера на backend-хостинге используйте `pip install -r requirements.txt`.
 
