@@ -52,6 +52,8 @@ jobs:
           python - <<'PY'
           import os, psycopg
           c = psycopg.connect(os.environ["TEST_POSTGRES_URL"])
+          c.execute("CREATE ROLE anon")
+          c.execute("CREATE ROLE authenticated")
           c.execute("CREATE SCHEMA auth")
           c.execute("CREATE TABLE auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb)")
           c.execute("CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT nullif(current_setting(''request.jwt.claim.sub'', true), '''')::uuid'")
