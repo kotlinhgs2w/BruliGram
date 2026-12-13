@@ -122,10 +122,13 @@ async function showAuth() {
     placeholder: supabaseAuth ? "Электронная почта" : "Логин (или коллекционный юз / номер)",
     autocomplete: "username", required: true });
   const password = h("input", { type: "password", placeholder: "Пароль (от 8 символов)", autocomplete: "current-password", minlength: "8", required: true });
-  const name = h("input", { placeholder: "Имя (необязательно)", maxlength: "64", hidden: true });
+  const username = h("input", { placeholder: "Уникальный username (например, alex_123)", maxlength: "32", minlength: "3", pattern: "[a-z][a-z0-9_]{2,31}", autocomplete: "username", hidden: true });
+  const name = h("input", { placeholder: "Имя в профиле (необязательно)", maxlength: "64", hidden: true });
   const button = h("button", { class: "primary" }, "Войти");
   const swap = h("button", { type: "button", class: "link", onclick: () => {
     registering = !registering;
+    username.hidden = !registering || !supabaseAuth;
+    username.required = registering && supabaseAuth;
     name.hidden = !registering;
     name.required = !registering && !supabaseAuth;
     button.textContent = registering ? "Создать аккаунт" : "Войти";
@@ -134,13 +137,14 @@ async function showAuth() {
   $("#root").replaceChildren(h("form", { class: "auth", onsubmit: act(async (e) => {
     e.preventDefault();
     const credentials = supabaseAuth
-      ? { email: identity.value.trim(), password: password.value, name: name.value.trim() }
+      ? { email: identity.value.trim(), password: password.value,
+          username: username.value.trim().toLowerCase(), name: name.value.trim() }
       : { login: identity.value.trim(), password: password.value, name: name.value.trim() };
     await api(registering ? "register" : "login", credentials);
     await start();
   }) }, h("div", { class: "logo" }, "◎"), h("h1", {}, "Брюлиграм"),
-    h("p", {}, supabaseAuth ? "Вход и регистрация по почте и паролю. Подтверждение почты отключено." : "Свой мессенджер. Для локального режима придумай отдельный логин и пароль."),
-    identity, name, password, button, swap));
+    h("p", {}, supabaseAuth ? "Регистрация: почта, пароль и уникальный username. Подтверждение почты отключено." : "Свой мессенджер. Для локального режима придумай отдельный логин и пароль."),
+    identity, username, name, password, button, swap));
 }
 
 /* ---------- state sync ---------- */
