@@ -495,3 +495,120 @@ grant execute on function public.purchase_official_nft(text) to authenticated;
 grant execute on function public.list_gift_for_sale(bigint,bigint) to authenticated;
 grant execute on function public.transfer_gift(bigint,bigint) to authenticated;
 grant execute on function public.set_gift_flag(bigint,text,boolean) to authenticated;
+
+-- Moderation and wallet operations run in SECURITY DEFINER transactions.
+create or replace function public.admin_set_role(p_target bigint,p_role text)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_actor bigint:=public.current_bruli_user_id(); v_role text;
+begin
+  select role into v_role from public.admin_roles where user_id=v_actor;
+  if v_role<>'owner' then raise exception 'Только владелец может назначать роли'; end if;
+  if p_target=v_actor or not exists(select 1 from public.users where id=p_target) then raise exception 'Нельзя изменить эту учётную запись'; end if;
+  if exists(select 1 from public.admin_roles where user_id=p_target and role='owner') then raise exception 'Нельзя изменить владельца'; end if;
+  if p_role='none' then delete from public.admin_roles where user_id=p_target;
+  elsif p_role in ('admin','moderator') then
+    insert into public.admin_roles(user_id,role,created,created_by)
+    values(p_target,p_role,extract(epoch from now())::bigint,v_actor)
+    on conflict(user_id) do update set role=excluded.role,created=excluded.created,created_by=excluded.created_by;
+  else raise exception 'Неверная роль'; end if;
+  insert into public.audit_log(actor,action,target,details,created)
+  values(v_actor,'admin_role',p_target,p_role,extract(epoch from now())::bigint);
+end
+$$;
+
+create or replace function public.admin_freeze_user(p_target bigint,p_reason text,p_duration bigint default null)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_actor bigint:=public.current_bruli_user_id(); v_role text; v_target_role text; v_now bigint:=extract(epoch from now())::bigint;
+begin
+  select role into v_role from public.admin_roles where user_id=v_actor;
+  if v_role is null then raise exception 'Нет доступа'; end if;
+  select role into v_target_role from public.admin_roles where user_id=p_target;
+  if p_target=v_actor or v_target_role='owner' then raise exception 'Нельзя ограничить этого пользователя'; end if;
+  if v_target_role='admin' and v_role<>'owner' then raise exception 'Ограничить администратора может только владелец'; end if;
+  if p_reason is null or length(trim(p_reason))=0 or length(p_reason)>300 then raise exception 'Укажи причину ограничения'; end if;
+  if p_duration is not null and (p_duration<60 or p_duration>31536000) then raise exception 'Срок должен быть от минуты до года'; end if;
+  insert into public.freezes(user_id,reason,expires,created,created_by)
+  values(p_target,trim(p_reason),case when p_duration is null then null else v_now+p_duration end,v_now,v_actor)
+  on conflict(user_id) do update set reason=excluded.reason,expires=excluded.expires,created=excluded.created,created_by=excluded.created_by;
+  insert into public.audit_log(actor,action,target,details,created) values(v_actor,'freeze',p_target,trim(p_reason),v_now);
+end
+$$;
+
+create or replace function public.admin_unfreeze_user(p_target bigint)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_actor bigint:=public.current_bruli_user_id(); v_role text; v_target_role text;
+begin
+  select role into v_role from public.admin_roles where user_id=v_actor;
+  if v_role is null then raise exception 'Нет доступа'; end if;
+  select role into v_target_role from public.admin_roles where user_id=p_target;
+  if v_target_role='admin' and v_role<>'owner' then raise exception 'Снять ограничение с администратора может только владелец'; end if;
+  delete from public.freezes where user_id=p_target;
+  insert into public.audit_log(actor,action,target,details,created)
+  values(v_actor,'unfreeze',p_target,'',extract(epoch from now())::bigint);
+end
+$$;
+
+create or replace function public.admin_adjust_stars(p_target bigint,p_amount bigint,p_action text)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_actor bigint:=public.current_bruli_user_id(); v_role text; v_delta bigint; v_now bigint:=extract(epoch from now())::bigint;
+begin
+  select role into v_role from public.admin_roles where user_id=v_actor;
+  if v_role is null then raise exception 'Нет доступа'; end if;
+  if p_amount<1 or p_amount>1000000000 then raise exception 'Неверная сумма'; end if;
+  if v_role='moderator' and p_amount>1000 then raise exception 'Лимит модератора — 1000 Брюли'; end if;
+  if p_action not in ('credit','debit') then raise exception 'Неверная операция'; end if;
+  v_delta:=case when p_action='credit' then p_amount else -p_amount end;
+  update public.users set stars=stars+v_delta where id=p_target and (v_delta>0 or stars>=p_amount);
+  if not found then raise exception 'Пользователь не найден или недостаточно средств'; end if;
+  insert into public.tx(user_id,delta,reason,created)
+  values(p_target,v_delta,case when v_delta>0 then 'Админ: начисление Брюли' else 'Админ: списание Брюли' end,v_now);
+  insert into public.audit_log(actor,action,target,details,created)
+  values(v_actor,'balance_'||p_action,p_target,p_amount::text,v_now);
+end
+$$;
+
+create or replace function public.admin_set_verified(p_target bigint,p_verified boolean)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_actor bigint:=public.current_bruli_user_id(); v_role text;
+begin
+  select role into v_role from public.admin_roles where user_id=v_actor;
+  if v_role not in ('owner','admin') then raise exception 'Недостаточно прав'; end if;
+  update public.users set verified=case when p_verified then 1 else 0 end where id=p_target;
+  if not found then raise exception 'Пользователь не найден'; end if;
+  insert into public.audit_log(actor,action,target,details,created)
+  values(v_actor,'verification',p_target,case when p_verified then 'on' else 'off' end,extract(epoch from now())::bigint);
+end
+$$;
+
+create or replace function public.admin_set_badge(p_target bigint,p_badge text,p_remove boolean default false)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_actor bigint:=public.current_bruli_user_id(); v_role text; v_now bigint:=extract(epoch from now())::bigint;
+begin
+  select role into v_role from public.admin_roles where user_id=v_actor;
+  if v_role not in ('owner','admin') then raise exception 'Недостаточно прав'; end if;
+  if p_badge is null or length(trim(p_badge))<1 or length(p_badge)>32 then raise exception 'Неверный значок'; end if;
+  if p_remove then delete from public.user_badges where user_id=p_target and badge=trim(p_badge);
+  else insert into public.user_badges(user_id,badge,granted_by,created) values(p_target,trim(p_badge),v_actor,v_now) on conflict do nothing; end if;
+  insert into public.audit_log(actor,action,target,details,created)
+  values(v_actor,'badge',p_target,(case when p_remove then 'remove ' else 'grant ' end)||trim(p_badge),v_now);
+end
+$$;
+
+revoke all on function public.admin_set_role(bigint,text) from public;
+revoke all on function public.admin_freeze_user(bigint,text,bigint) from public;
+revoke all on function public.admin_unfreeze_user(bigint) from public;
+revoke all on function public.admin_adjust_stars(bigint,bigint,text) from public;
+revoke all on function public.admin_set_verified(bigint,boolean) from public;
+revoke all on function public.admin_set_badge(bigint,text,boolean) from public;
+grant execute on function public.admin_set_role(bigint,text) to authenticated;
+grant execute on function public.admin_freeze_user(bigint,text,bigint) to authenticated;
+grant execute on function public.admin_unfreeze_user(bigint) to authenticated;
+grant execute on function public.admin_adjust_stars(bigint,bigint,text) to authenticated;
+grant execute on function public.admin_set_verified(bigint,boolean) to authenticated;
+grant execute on function public.admin_set_badge(bigint,text,boolean) to authenticated;
