@@ -261,6 +261,10 @@ object BruliApi {
         rpc(session, "list_gift_for_sale", JSONObject().put("p_gift_id", giftId).put("p_price", price ?: JSONObject.NULL))
     }
 
+    fun upgradeGift(session: BgSession, giftId: Long) {
+        rpc(session, "upgrade_gift_to_nft", JSONObject().put("p_gift_id", giftId))
+    }
+
     fun setGiftFlag(session: BgSession, giftId: Long, flag: String, enabled: Boolean) {
         rpc(session, "set_gift_flag", JSONObject().put("p_gift_id", giftId).put("p_flag", flag).put("p_enabled", enabled))
     }
