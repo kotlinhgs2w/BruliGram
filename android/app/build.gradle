@@ -5,7 +5,7 @@ plugins {
 }
 
 def supabaseUrl = project.findProperty("SUPABASE_URL") ?: "https://vyandimwbexgaifbqtin.supabase.co"
-def supabasePublishableKey = project.findProperty("SUPABASE_PUBLISHABLE_KEY") ?: System.getenv("SUPABASE_PUBLISHABLE_KEY") ?: ""
+def supabasePublishableKey = project.findProperty("SUPABASE_PUBLISHABLE_KEY") ?: System.getenv("SUPABASE_PUBLISHABLE_KEY") ?: "sb_publishable_1L_WYSnkIFGKivKiH39xBQ_hBXugoj4"
 
 android {
     namespace 'app.orbit.messenger'
