@@ -404,6 +404,8 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     var forwardMessage by remember { mutableStateOf<JSONObject?>(null) }
     var forwardChats by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var showPollDialog by remember { mutableStateOf(false) }
+    var showStickerDialog by remember { mutableStateOf(false) }
+    var selectedSticker by remember { mutableIntStateOf(0) }
     var pollQuestion by remember { mutableStateOf("") }
     var pollOption1 by remember { mutableStateOf("") }
     var pollOption2 by remember { mutableStateOf("") }
@@ -485,6 +487,10 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                             }
                         }
                         if (msg.optString("text").isNotBlank()) Text(msg.optString("text"), color = Ink)
+                        if (msg.optString("kind") == "sticker") {
+                            val stickerId = try { JSONObject(msg.optString("extra", "{}")).optInt("sticker", 0) } catch (_: Exception) { 0 }
+                            StickerArtwork(stickerId, Modifier.size(132.dp))
+                        }
                         if (msg.optString("kind") == "poll") {
                             val options = try { JSONObject(msg.optString("extra", "{}")).optJSONArray("options") ?: JSONArray() } catch (_: Exception) { JSONArray() }
                             val votes = msg.optJSONArray("votes") ?: JSONArray()
@@ -527,6 +533,7 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(enabled = !uploading, onClick = { filePicker.launch("*/*") }) { Text(if (uploading) "…" else "＋", color = Accent, fontSize = 22.sp) }
+                    TextButton(onClick = { showStickerDialog = true }) { Text("☺", color = Accent) }
                     TextButton(onClick = { showPollDialog = true }) { Text("▤", color = Accent) }
                     OutlinedTextField(
                         value = draft, onValueChange = { draft = it }, modifier = Modifier.weight(1f),
@@ -616,6 +623,34 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                 }
             },
             confirmButton = { TextButton(onClick = { forwardMessage = null }) { Text("Отмена") } }
+        )
+    }
+    if (showStickerDialog) {
+        AlertDialog(
+            onDismissRequest = { showStickerDialog = false },
+            title = { Text("Стикеры BruliGram") },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    StickerArtwork(selectedSticker, Modifier.size(180.dp))
+                    for (row in 0..2) {
+                        Row(horizontalArrangement = Arrangement.Center) {
+                            for (column in 0..3) {
+                                val id = row * 4 + column
+                                TextButton(onClick = { selectedSticker = id }) { Text(if (selectedSticker == id) "●" else (id + 1).toString(), color = Accent) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        try { withContext(Dispatchers.IO) { BruliApi.sendSticker(session, chatId, selectedSticker) }; showStickerDialog = false; reload() }
+                        catch (e: Exception) { error = e.message ?: "Не удалось отправить стикер" }
+                    }
+                }) { Text("Отправить") }
+            },
+            dismissButton = { TextButton(onClick = { showStickerDialog = false }) { Text("Отмена") } }
         )
     }
     if (showPollDialog) {
