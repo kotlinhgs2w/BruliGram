@@ -87,8 +87,12 @@ class PostgresConnection:
                               "SET option=EXCLUDED.option")
             else:
                 raise ValueError("Unsupported SQLite INSERT OR REPLACE statement")
-        statement = re.sub(r"json_extract\(extra,\s*'\$\.gift_id'\)",
-                           "json_extract(extra, '$.gift_id')::bigint", statement, flags=re.I)
+        statement = re.sub(
+            r"json_extract\(((?:[a-z_][a-z0-9_]*\.)?extra),\s*'\$\.gift_id'\)",
+            r"json_extract(\1, '$.gift_id')::bigint",
+            statement,
+            flags=re.I,
+        )
         statement = statement.replace("?", "%s")
         return statement
 
