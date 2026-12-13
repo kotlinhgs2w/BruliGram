@@ -78,6 +78,15 @@ create trigger bruligram_auth_user_created
 after insert on auth.users
 for each row execute function public.handle_bruligram_auth_user();
 
+-- If an Auth account/profile already existed before this migration, bootstrap its owner role.
+insert into public.admin_roles(user_id,role,created,created_by)
+select u.id,'owner',extract(epoch from now())::bigint,null
+from public.users u
+where not exists(select 1 from public.admin_roles)
+order by u.created
+limit 1
+on conflict (user_id) do nothing;
+
 create or replace function public.open_private_chat(p_other_user_id bigint)
 returns bigint language plpgsql security definer
 set search_path = public
