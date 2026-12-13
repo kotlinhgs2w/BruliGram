@@ -145,6 +145,27 @@ object BruliApi {
         }
     }
 
+    fun chatMembers(session: BgSession, chatId: Long): List<JSONObject> =
+        get("members", session, "chat_id" to "eq.$chatId",
+            "select" to "user_id,role,users(id,login,name,verified)", "order" to "role.asc,user_id.asc")
+
+    fun addChatMember(session: BgSession, chatId: Long, username: String) {
+        val login = username.removePrefix("@").trim().lowercase()
+        val user = get("users", session, "login" to "eq.$login", "select" to "id").firstOrNull()
+            ?: throw IOException("Пользователь не найден")
+        post("members", session, JSONObject().put("chat_id", chatId).put("user_id", user.optLong("id")).put("role", "member"))
+    }
+
+    fun setChatMemberRole(session: BgSession, chatId: Long, userId: Long, role: String) {
+        rpc(session, "set_chat_member_role", JSONObject()
+            .put("p_chat_id", chatId).put("p_target_user_id", userId).put("p_role", role))
+    }
+
+    fun removeChatMember(session: BgSession, chatId: Long, userId: Long) {
+        execute(url("members", listOf("chat_id" to "eq.$chatId", "user_id" to "eq.$userId")),
+            "DELETE", token = session.accessToken)
+    }
+
     fun setChatFlag(session: BgSession, chatId: Long, flag: String, enabled: Boolean) {
         require(flag in setOf("pinned","muted","archived"))
         execute(url("members", listOf("chat_id" to "eq.$chatId", "user_id" to "eq.${session.internalId}")),
