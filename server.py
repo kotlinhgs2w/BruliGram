@@ -489,7 +489,7 @@ class App:
         except (urllib.error.URLError, TimeoutError):
             raise ApiError("Не удалось связаться с Supabase. Проверьте подключение и настройки проекта.", 503)
 
-    def local_user_for_supabase(self, auth_user, email, display_name=""):
+    def local_user_for_supabase(self, auth_user, email, display_name="", username=""):
         auth_id = auth_user.get("id")
         if not auth_id:
             raise ApiError("Supabase не вернул идентификатор аккаунта", 502)
@@ -498,13 +498,17 @@ class App:
             self.run("UPDATE users SET email=? WHERE id=?", email, row["id"])
             return row["id"]
         meta = auth_user.get("user_metadata") or auth_user.get("userMetadata") or {}
-        name = (display_name or meta.get("name") or meta.get("display_name") or email.split("@", 1)[0])[:64].strip()
+        username = (username or meta.get("username") or "").strip().lower()
+        if not NAME_RE.fullmatch(username):
+            raise ApiError("Username: 3–32 символа, латиница, цифры и _, первая буква", 400)
+        if self.name_taken(username):
+            raise ApiError("Этот username уже занят", 409)
+        name = (display_name or meta.get("name") or meta.get("display_name") or username)[:64].strip()
         if not name:
-            name = "Пользователь"
-        login = "u" + secrets.token_hex(12)
+            name = username
         uid = self.run(
             "INSERT INTO users(login,name,stars,last_seen,created,email,supabase_uid) VALUES(?,?,?,?,?,?,?)",
-            login, name, START_STARS, now(), now(), email, auth_id).lastrowid
+            username, name, START_STARS, now(), now(), email, auth_id).lastrowid
         if self.one("SELECT 1 FROM admin_roles LIMIT 1") is None:
             self.run("INSERT INTO admin_roles(user_id,role,created) VALUES(?,'owner',?)", uid, now())
         chat_id = self.run("INSERT INTO chats(type,title,owner,created) VALUES('saved','Избранное',?,?)",
@@ -518,13 +522,19 @@ class App:
             password = need_str(data, "password", 128, 8)
             if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
                 raise ApiError("Введите адрес электронной почты в формате name@example.com")
+            username = need_str(data, "username", 32, 3).lower()
+            if not NAME_RE.fullmatch(username):
+                raise ApiError("Username: 3–32 символа, латиница, цифры и _, первая буква")
+            if self.name_taken(username):
+                raise ApiError("Этот username уже занят", 409)
             display_name = need_str(data, "name", 64, 0, "")
             result = self.supabase_auth_request("signup", {
-                "email": email, "password": password, "data": {"name": display_name}})
+                "email": email, "password": password,
+                "data": {"name": display_name or username, "username": username}})
             auth_user = result.get("user") or {}
             if not result.get("access_token") or not auth_user.get("id"):
                 raise ApiError("Supabase не выдал сессию. Отключите Confirm email в настройках Email-провайдера.", 503)
-            uid = self.local_user_for_supabase(auth_user, email, display_name)
+            uid = self.local_user_for_supabase(auth_user, email, display_name, username)
             return self.new_session(uid)
         login = need_str(data, "login", 32).lower()
         password = need_str(data, "password", 128, 8)
