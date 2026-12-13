@@ -1138,41 +1138,6 @@ end
 $$;
 revoke all on function public.touch_bruligram_presence() from public;
 grant execute on function public.touch_bruligram_presence() to authenticated;
- then
-    if tg_op='INSERT' and new.raw_user_meta_data ? 'login' then
-      raise exception 'Username должен начинаться с латинской буквы и содержать 3–32 символа';
-    end if;
-    v_login := 'user_' || substr(replace(new.id::text, '-', ''), 1, 12);
-  end if;
-  if exists (select 1 from public.users where login = v_login and supabase_uid is distinct from new.id) then
-    if tg_op='INSERT' and new.raw_user_meta_data ? 'login' then
-      raise exception 'Этот username уже занят';
-    end if;
-    v_login := left(v_login, 22) || '_' || substr(replace(new.id::text, '-', ''), 1, 8);
-  end if;
-  v_name := left(coalesce(nullif(new.raw_user_meta_data ->> 'name',''), v_login), 64);
-  insert into public.users(login, name, email, supabase_uid, stars, created, last_seen)
-  values(v_login, v_name, new.email, new.id, 5000, extract(epoch from now())::bigint, extract(epoch from now())::bigint)
-  on conflict (supabase_uid) do update set email = excluded.email
-  returning id into v_user_id;
-
-  -- The first account created after setup becomes the initial Owner.
-  perform pg_advisory_xact_lock(734921);
-  if not exists (select 1 from public.admin_roles) then
-    insert into public.admin_roles(user_id,role,created,created_by)
-    values(v_user_id,'owner',extract(epoch from now())::bigint,null)
-    on conflict (user_id) do nothing;
-  end if;
-  insert into public.chats(type,title,owner,created)
-  values('saved','Избранное',v_user_id,extract(epoch from now())::bigint)
-  on conflict (owner) where type='saved' do nothing;
-  insert into public.members(chat_id,user_id,role)
-  select c.id,v_user_id,'owner' from public.chats c
-  where c.type='saved' and c.owner=v_user_id
-    and not exists(select 1 from public.members m where m.chat_id=c.id and m.user_id=v_user_id);
-  return new;
-end
-$$;
 
 drop trigger if exists bruligram_auth_user_created on auth.users;
 create trigger bruligram_auth_user_created
