@@ -366,6 +366,11 @@ object BruliApi {
         rpc(session, "toggle_name", JSONObject().put("p_id", id).put("p_on", active))
     }
 
+    fun updateAvatar(session: BgSession, fileId: Long) {
+        execute(url("users", listOf("id" to "eq.${session.internalId}")), "PATCH",
+            JSONObject().put("avatar", fileId), session.accessToken, "return=minimal")
+    }
+
     fun collection(session: BgSession): List<JSONObject> =
         get("gifts", session, "owner" to "eq.${session.internalId}", "select" to "*", "order" to "id.desc")
 
