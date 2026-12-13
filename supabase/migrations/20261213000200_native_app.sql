@@ -47,6 +47,7 @@ as $$
 declare
   v_login text;
   v_name text;
+  v_user_id bigint;
 begin
   v_login := lower(coalesce(new.raw_user_meta_data ->> 'login', split_part(coalesce(new.email,''), '@', 1)));
   if v_login !~ '^[a-z][a-z0-9_]{2,31}$' then
@@ -58,7 +59,16 @@ begin
   v_name := left(coalesce(nullif(new.raw_user_meta_data ->> 'name',''), v_login), 64);
   insert into public.users(login, name, email, supabase_uid, stars, created, last_seen)
   values(v_login, v_name, new.email, new.id, 5000, extract(epoch from now())::bigint, extract(epoch from now())::bigint)
-  on conflict (supabase_uid) do update set email = excluded.email;
+  on conflict (supabase_uid) do update set email = excluded.email
+  returning id into v_user_id;
+
+  -- The first account created after setup becomes the initial Owner.
+  perform pg_advisory_xact_lock(734921);
+  if not exists (select 1 from public.admin_roles) then
+    insert into public.admin_roles(user_id,role,created,created_by)
+    values(v_user_id,'owner',extract(epoch from now())::bigint,null)
+    on conflict (user_id) do nothing;
+  end if;
   return new;
 end
 $$;
