@@ -88,6 +88,14 @@ create trigger bruligram_auth_user_created
 after insert on auth.users
 for each row execute function public.handle_bruligram_auth_user();
 
+drop trigger if exists bruligram_auth_user_updated on auth.users;
+create trigger bruligram_auth_user_updated
+after update of email, raw_user_meta_data on auth.users
+for each row execute function public.handle_bruligram_auth_user();
+
+-- Sync accounts that were registered in Supabase Auth before this migration.
+update auth.users set email=email;
+
 -- Backfill saved-message chats for existing profiles.
 insert into public.chats(type,title,owner,created)
 select 'saved','Избранное',u.id,extract(epoch from now())::bigint
