@@ -660,6 +660,16 @@ private fun AdminScreen(session: BgSession) {
                             }) { Text(if (user.optString("admin_role") == "moderator") "Снять роль" else "Модератор", color = Accent) }
                         }
                     }
+                    if (role == "owner" || role == "admin") {
+                        TextButton(onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { BruliApi.adminMintGift(session, user.optLong("id")) }
+                                    error = "Коллекционный NFT выдан"
+                                } catch (e: Exception) { error = e.message ?: "Не удалось выпустить NFT" }
+                            }
+                        }) { Text("Выдать NFT", color = Color(0xFFFFD36E)) }
+                    }
                 }
             }
         }
