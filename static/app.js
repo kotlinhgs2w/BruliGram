@@ -113,24 +113,33 @@ function form(title, fields, submit, label = "Сохранить") {
 }
 
 /* ---------- auth ---------- */
-function showAuth() {
+async function showAuth() {
   let registering = false;
-  const login = h("input", { placeholder: "Логин (или свой коллекционный юз / номер)", autocomplete: "username", required: true });
-  const password = h("input", { type: "password", placeholder: "Пароль (от 8 символов)", autocomplete: "current-password", required: true });
-  const name = h("input", { placeholder: "Имя", maxlength: "64", hidden: true });
+  const config = await fetch("/api/config").then((r) => r.json()).catch(() => ({ supabase_auth: false }));
+  const supabaseAuth = Boolean(config.supabase_auth);
+  const identity = h("input", { type: supabaseAuth ? "email" : "text",
+    placeholder: supabaseAuth ? "Электронная почта" : "Логин (или коллекционный юз / номер)",
+    autocomplete: "username", required: true });
+  const password = h("input", { type: "password", placeholder: "Пароль (от 8 символов)", autocomplete: "current-password", minlength: "8", required: true });
+  const name = h("input", { placeholder: "Имя (необязательно)", maxlength: "64", hidden: true });
   const button = h("button", { class: "primary" }, "Войти");
   const swap = h("button", { type: "button", class: "link", onclick: () => {
     registering = !registering;
     name.hidden = !registering;
-    name.required = registering;
+    name.required = !registering && !supabaseAuth;
     button.textContent = registering ? "Создать аккаунт" : "Войти";
     swap.textContent = registering ? "У меня уже есть аккаунт" : "Регистрация";
   } }, "Регистрация");
   $("#root").replaceChildren(h("form", { class: "auth", onsubmit: act(async (e) => {
     e.preventDefault();
-    await api(registering ? "register" : "login", { login: login.value, password: password.value, name: name.value });
+    const credentials = supabaseAuth
+      ? { email: identity.value.trim(), password: password.value, name: name.value.trim() }
+      : { login: identity.value.trim(), password: password.value, name: name.value.trim() };
+    await api(registering ? "register" : "login", credentials);
     await start();
-  }) }, h("div", { class: "logo" }, "◎"), h("h1", {}, "Orbit"), h("p", {}, "Свой мессенджер. Придумай отдельный пароль для него."), login, name, password, button, swap));
+  }) }, h("div", { class: "logo" }, "◎"), h("h1", {}, "Брюлиграм"),
+    h("p", {}, supabaseAuth ? "Вход и регистрация по почте и паролю. Подтверждение почты отключено." : "Свой мессенджер. Для локального режима придумай отдельный логин и пароль."),
+    identity, name, password, button, swap));
 }
 
 /* ---------- state sync ---------- */
