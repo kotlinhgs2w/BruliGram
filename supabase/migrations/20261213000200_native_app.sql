@@ -722,3 +722,56 @@ end
 $$;
 revoke all on function public.admin_mint_gift(bigint,text,integer,integer,integer) from public;
 grant execute on function public.admin_mint_gift(bigint,text,integer,integer,integer) to authenticated;
+
+create or replace function public.bruli_collectible_rarity(p_model integer,p_backdrop integer,p_symbol integer,p_kind text)
+returns text language plpgsql immutable
+as $$
+declare
+  v_probability numeric;
+  v_model_weights integer[]:=array[450,300,150,80,20];
+  v_backdrop_weights integer[]:=array[100,95,90,85,80,75,70,65,60,55,50,48,46,44,42,40,38,36,34,32,30,28,26,24,22,20,18,16,14,12];
+  v_symbol_weights integer[]:=array[100,96,92,88,84,80,76,72,68,64,60,56,52,48,44,40,36,32,28,24,20,18,16,14,12,10,8,6,4,2];
+begin
+  if p_kind='black_edition' then return 'Black Edition'; end if;
+  if p_model not between 0 and 4 or p_backdrop not between 0 and 29 or p_symbol not between 0 and 29 then
+    raise exception 'Неверные traits NFT';
+  end if;
+  v_probability:=(v_model_weights[p_model+1]::numeric/1000)
+    *(v_backdrop_weights[p_backdrop+1]::numeric/1395)
+    *(v_symbol_weights[p_symbol+1]::numeric/1350);
+  return case when v_probability>=0.0025 then 'Common'
+    when v_probability>=0.0015 then 'Uncommon'
+    when v_probability>=0.0007 then 'Rare'
+    when v_probability>=0.0003 then 'Epic'
+    when v_probability>=0.0001 then 'Legendary' else 'Mythic' end;
+end
+$$;
+
+create or replace function public.upgrade_gift_to_nft(p_gift_id bigint)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare
+  v_user bigint:=public.current_bruli_user_id();
+  v_kind text;
+  v_offer public.gift_catalog%rowtype;
+  v_serial bigint;
+  v_now bigint:=extract(epoch from now())::bigint;
+begin
+  if public.is_bruli_frozen() then raise exception 'Аккаунт временно ограничен'; end if;
+  select kind into v_kind from public.gifts
+  where id=p_gift_id and owner=v_user and serial is null and sender is not null for update;
+  if not found then raise exception 'Этот подарок нельзя улучшить'; end if;
+  select * into v_offer from public.gift_catalog where kind=v_kind;
+  if not found then raise exception 'Не найден каталог traits'; end if;
+  select coalesce(max(serial),0)+1 into v_serial from public.gifts where kind=v_kind;
+  update public.gifts set serial=v_serial,model=v_offer.model,backdrop=v_offer.backdrop,
+    symbol=v_offer.symbol,rarity=public.bruli_collectible_rarity(v_offer.model,v_offer.backdrop,v_offer.symbol,v_kind)
+  where id=p_gift_id;
+  insert into public.gift_history(gift_id,from_user,to_user,action,created)
+  values(p_gift_id,v_user,v_user,'upgrade',v_now);
+end
+$$;
+revoke all on function public.bruli_collectible_rarity(integer,integer,integer,text) from public;
+revoke all on function public.upgrade_gift_to_nft(bigint) from public;
+grant execute on function public.bruli_collectible_rarity(integer,integer,integer,text) to authenticated;
+grant execute on function public.upgrade_gift_to_nft(bigint) to authenticated;
