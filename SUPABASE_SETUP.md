@@ -24,12 +24,13 @@
 1. Откройте **Project Settings** → **API** (в новом интерфейсе может называться **API Keys**).
 2. Project URL этого проекта: `https://vyandimwbexgaifbqtin.supabase.co`.
 3. Скопируйте публичный ключ **Publishable** (`sb_publishable_...`).
-4. Не копируйте и не публикуйте **Secret key** (`sb_secret_...`): он даёт полный доступ к базе.
+4. Создайте новый **Secret key** (`sb_secret_...`) для backend Storage. Ранее отправленный в чат секретный ключ нужно отозвать и заменить. Новый ключ добавляется только в секреты backend-хостинга как `SUPABASE_SERVICE_ROLE_KEY`; не вставляйте его в GitHub-файлы, frontend, APK или чат.
 
 На сервере задаются две переменные окружения:
 
 - `SUPABASE_URL` — `https://vyandimwbexgaifbqtin.supabase.co`.
 - `SUPABASE_PUBLISHABLE_KEY` — публичный ключ `sb_publishable_...` (код также поддерживает старое имя `SUPABASE_ANON_KEY`).
+- `SUPABASE_SERVICE_ROLE_KEY` — новый секретный ключ только для backend Storage; никогда не передавайте его браузеру или APK.
 
 Не добавляйте реальные ключи в GitHub, README, APK или сообщения. В GitHub Actions/на хостинге используйте раздел Environment variables / Secrets.
 
@@ -62,12 +63,15 @@ py -3 server.py --host 0.0.0.0
 
 **Не запускайте миграцию в рабочем проекте без резервной копии.** Сначала откройте Supabase → SQL Editor → New query, вставьте содержимое migration-файла и выполните его в отдельном тестовом проекте Supabase. Затем проверьте, что таблицы созданы без ошибок.
 
-Для сервера предусмотрен приватный параметр подключения к PostgreSQL:
+Создайте в Supabase → Storage приватный bucket с именем `bruligram-media` (Public bucket выключен).
 
-- `SUPABASE_DB_URL` — строка подключения PostgreSQL из Supabase → Project Settings → Database → Connection string. Используйте вариант Session pooler, если хостинг не поддерживает прямые подключения.
+Для сервера предусмотрены приватные параметры:
+
+- `SUPABASE_DB_URL` — строка подключения PostgreSQL из Supabase → Project Settings → Database → Connection string. Используйте Session pooler, если хостинг не поддерживает прямые подключения.
 - `SUPABASE_URL` и `SUPABASE_PUBLISHABLE_KEY` — параметры Auth из шага 3.
+- `SUPABASE_SERVICE_ROLE_KEY` — новый Secret key для backend Storage.
 
-`SUPABASE_DB_URL` содержит пароль базы данных. Добавляйте его только в Secrets / Environment Variables на backend-хостинге. Не помещайте его в GitHub-файлы, frontend, APK или чат. Включение этого параметра переключает сервер с локальной SQLite на PostgreSQL; если миграция не применена, сервер должен остановиться с понятной ошибкой.
+`SUPABASE_DB_URL` содержит пароль базы данных, а `SUPABASE_SERVICE_ROLE_KEY` обходит RLS. Добавляйте оба значения только в Secrets / Environment Variables backend-хостинга. Не помещайте их в GitHub-файлы, frontend, APK или чат. Включение `SUPABASE_DB_URL` переключает сервер с локальной SQLite на PostgreSQL; если схема или Storage-ключ не настроены, сервер остановится с понятной ошибкой.
 
 Для установки драйвера на backend-хостинге используйте `pip install -r requirements.txt`.
 
@@ -76,8 +80,9 @@ py -3 server.py --host 0.0.0.0
 - Проверить запуск сервера с реальным `SUPABASE_DB_URL` в отдельном тестовом проекте.
 - Пройти регистрацию, вход, личные чаты, группы, каналы, отправку/редактирование/удаление сообщений, реакции, истории, кошелёк, NFT-покупки и переводы, админ-функции.
 - Исправить любые различия SQL/транзакций, обнаруженные на реальном PostgreSQL.
-- Перенести старые SQLite-аккаунты и записи можно подготовленным скриптом `scripts/migrate_sqlite_to_postgres.py`: сначала сделайте резервную копию `data/orbit.db`, установите зависимости, задайте `SUPABASE_DB_URL` и запустите `py -3 scripts/migrate_sqlite_to_postgres.py --source data/orbit.db`. Запускать его нужно один раз на пустой целевой базе до запуска backend в PostgreSQL-режиме. Скрипт копирует строки таблиц, но не сами медиафайлы.
-- Перенести бинарные файлы в приватный Supabase Storage bucket и заменить локальные пути на Storage object paths. Сейчас файлы ещё сохраняются на диске backend.
+- Перенести старые SQLite-аккаунты и записи можно скриптом `scripts/migrate_sqlite_to_postgres.py`: сделайте резервную копию `data/orbit.db`, задайте `SUPABASE_DB_URL` и запустите `py -3 scripts/migrate_sqlite_to_postgres.py --source data/orbit.db`. Запускайте один раз на пустой целевой базе до backend в PostgreSQL-режиме. Скрипт копирует строки таблиц, но не бинарные файлы.
+- После копирования таблиц перенесите медиа командой `py -3 scripts/migrate_media_to_supabase.py --files-dir data/files` с заданными `SUPABASE_URL`, `SUPABASE_DB_URL` и `SUPABASE_SERVICE_ROLE_KEY`. Она загрузит старые файлы в приватный bucket и обновит пути в таблице `files`.
+- Новые загрузки в PostgreSQL-режиме уже направляются в приватный bucket; скачивание медиа идёт через backend после проверки прав доступа.
 - Настроить резервное копирование, HTTPS и безопасные RLS/права доступа.
 
 APK — WebView-клиент. Он открывает HTTPS-адрес backend; GitHub Actions только собирает APK и не хостит сам сервис. Не публикуйте приложение как готовое, пока перечисленные проверки не пройдены.
