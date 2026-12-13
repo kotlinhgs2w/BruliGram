@@ -11,6 +11,7 @@ import org.json.JSONObject
 private class GiftArtworkView(context: Context) : WebView(context) {
     private var ready = false
     private var pending = JSONObject()
+    private var pendingSticker: Int? = null
 
     init {
         settings.javaScriptEnabled = true
@@ -30,12 +31,20 @@ private class GiftArtworkView(context: Context) : WebView(context) {
     }
 
     fun showGift(gift: JSONObject) {
+        pendingSticker = null
         pending = JSONObject(gift.toString())
         if (ready) renderPending()
     }
 
+    fun showSticker(id: Int) {
+        pendingSticker = id.coerceIn(0, 11)
+        if (ready) renderPending()
+    }
+
     private fun renderPending() {
-        evaluateJavascript("window.renderGift(${pending})", null)
+        val sticker = pendingSticker
+        if (sticker != null) evaluateJavascript("window.renderSticker($sticker)", null)
+        else evaluateJavascript("window.renderGift(${pending})", null)
     }
 }
 
@@ -45,5 +54,14 @@ fun GiftArtwork(gift: JSONObject, modifier: Modifier = Modifier) {
         modifier = modifier,
         factory = { context -> GiftArtworkView(context).also { it.showGift(gift) } },
         update = { it.showGift(gift) }
+    )
+}
+
+@Composable
+fun StickerArtwork(stickerId: Int, modifier: Modifier = Modifier) {
+    AndroidView(
+        modifier = modifier,
+        factory = { context -> GiftArtworkView(context).also { it.showSticker(stickerId) } },
+        update = { it.showSticker(stickerId) }
     )
 }
