@@ -196,6 +196,15 @@ object BruliApi {
         post("messages", session, payload)
     }
 
+    fun sendSticker(session: BgSession, chatId: Long, sticker: Int) {
+        require(sticker in 0..11)
+        post("messages", session, JSONObject()
+            .put("chat_id", chatId).put("sender", session.internalId)
+            .put("kind", "sticker").put("text", "")
+            .put("created", System.currentTimeMillis() / 1000)
+            .put("extra", JSONObject().put("sticker", sticker).toString()))
+    }
+
     fun sendPoll(session: BgSession, chatId: Long, question: String, options: List<String>) {
         require(question.isNotBlank() && options.size in 2..10 && options.all { it.isNotBlank() && it.length <= 100 }) { "Опрос: вопрос и 2–10 вариантов" }
         val extra = JSONObject().put("options", JSONArray(options.map { it.trim() }))
