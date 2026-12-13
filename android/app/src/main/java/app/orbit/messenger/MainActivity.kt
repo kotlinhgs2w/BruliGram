@@ -1,0 +1,439 @@
+package app.orbit.messenger
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Bg = Color(0xFF0E1420)
+private val Panel = Color(0xFF171F2E)
+private val Soft = Color(0xFF222C3F)
+private val Ink = Color(0xFFE9EEF7)
+private val Dim = Color(0xFF8B98AE)
+private val Accent = Color(0xFF6C7BFF)
+private val Mine = Color(0xFF3D47A8)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.rgb(14, 20, 32)
+        window.navigationBarColor = android.graphics.Color.rgb(14, 20, 32)
+        setContent { BruliGramApp() }
+    }
+}
+
+@Composable
+private fun BruliGramApp() {
+    val scope = rememberCoroutineScope()
+    var session by remember { mutableStateOf<BgSession?>(null) }
+    var profile by remember { mutableStateOf<JSONObject?>(null) }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Accent, background = Bg, surface = Panel,
+            onBackground = Ink, onSurface = Ink, secondary = Dim
+        )
+    ) {
+        if (session == null) {
+            AuthScreen(
+                busy = busy,
+                error = error,
+                onAuth = { email, password, username, register ->
+                    busy = true
+                    error = ""
+                    scope.launch {
+                        try {
+                            val newSession = withContext(Dispatchers.IO) {
+                                if (register) BruliApi.signUp(email, password, username)
+                                else BruliApi.signIn(email, password)
+                            }
+                            session = newSession
+                            profile = withContext(Dispatchers.IO) { BruliApi.profile(newSession) }
+                        } catch (e: Exception) {
+                            error = e.message ?: "Не удалось войти"
+                        } finally { busy = false }
+                    }
+                }
+            )
+        } else {
+            MainShell(
+                session = session!!,
+                profile = profile,
+                onProfile = { profile = it },
+                onLogout = { session = null; profile = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthScreen(
+    busy: Boolean,
+    error: String,
+    onAuth: (String, String, String, Boolean) -> Unit
+) {
+    var register by remember { mutableStateOf(false) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    Box(Modifier.fillMaxSize().background(Bg).padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("B", color = Accent, fontSize = 68.sp, fontWeight = FontWeight.Black)
+            Text("BRULIGRAM", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+            Text("Твои чаты. Твоя коллекция.", color = Dim)
+            Spacer(Modifier.height(12.dp))
+            if (register) BgField(username, { username = it }, "Уникальный username")
+            BgField(email, { email = it }, "Электронная почта")
+            BgField(password, { password = it }, "Пароль", secret = true)
+            if (error.isNotBlank()) Text(error, color = Color(0xFFFF7185), fontSize = 13.sp)
+            Button(
+                onClick = { onAuth(email.trim(), password, username.trim().lowercase(), register) },
+                enabled = !busy && email.isNotBlank() && password.length >= 8 && (!register || username.length >= 3),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Accent)
+            ) { Text(if (busy) "Подключение…" else if (register) "Создать аккаунт" else "Войти") }
+            TextButton(onClick = { register = !register }) {
+                Text(if (register) "Уже есть аккаунт? Войти" else "Нет аккаунта? Регистрация", color = Ink)
+            }
+            Text("Регистрация и вход через Supabase Auth", color = Dim, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun BgField(value: String, onChange: (String) -> Unit, label: String, secret: Boolean = false) {
+    OutlinedTextField(
+        value = value, onValueChange = onChange, label = { Text(label) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = Accent, unfocusedBorderColor = Soft,
+            focusedTextColor = Ink, unfocusedTextColor = Ink,
+            focusedLabelColor = Accent, unfocusedLabelColor = Dim,
+            cursorColor = Accent
+        )
+    )
+}
+
+private enum class MainTab(val label: String, val symbol: String) {
+    CHATS("Чаты", "◉"), SEARCH("Поиск", "⌕"), NFT("NFT", "◇"), PROFILE("Профиль", "○"), ADMIN("Админ", "⚙")
+}
+
+@Composable
+private fun MainShell(
+    session: BgSession,
+    profile: JSONObject?,
+    onProfile: (JSONObject?) -> Unit,
+    onLogout: () -> Unit
+) {
+    var tab by remember { mutableStateOf(MainTab.CHATS) }
+    var selectedChat by remember { mutableStateOf<JSONObject?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+    val isAdmin = profile?.optString("admin_role").let { it == "owner" || it == "admin" || it == "moderator" }
+    val tabs = if (isAdmin) MainTab.entries else MainTab.entries.filter { it != MainTab.ADMIN }
+    Column(Modifier.fillMaxSize().background(Bg)) {
+        Row(
+            Modifier.fillMaxWidth().background(Panel).padding(horizontal = 18.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("BRULIGRAM", color = Ink, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+            Spacer(Modifier.weight(1f))
+            Text("✦ ${profile?.optLong("stars", 0L) ?: 0L}", color = Color(0xFFFFD36E), fontWeight = FontWeight.Bold)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                selectedChat != null -> ConversationScreen(session, selectedChat!!, onBack = { selectedChat = null })
+                tab == MainTab.CHATS -> ChatListScreen(session, refresh) { selectedChat = it }
+                tab == MainTab.SEARCH -> SearchScreen(session) { selectedChat = it }
+                tab == MainTab.NFT -> NftScreen(session, refresh)
+                tab == MainTab.PROFILE -> ProfileScreen(session, profile, onProfile, onLogout)
+                tab == MainTab.ADMIN -> AdminScreen(session)
+            }
+        }
+        if (selectedChat == null) {
+            NavigationBar(containerColor = Panel, contentColor = Ink) {
+                tabs.forEach { item ->
+                    NavigationBarItem(
+                        selected = tab == item,
+                        onClick = { tab = item; refresh++ },
+                        icon = { Text(item.symbol, fontSize = 20.sp) },
+                        label = { Text(item.label, fontSize = 10.sp) },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = Soft)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatListScreen(session: BgSession, refresh: Int, onOpen: (JSONObject) -> Unit) {
+    var chats by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    LaunchedEffect(session.userId, refresh) {
+        loading = true
+        try { chats = withContext(Dispatchers.IO) { BruliApi.chats(session) }; error = "" }
+        catch (e: Exception) { error = e.message ?: "Ошибка загрузки" }
+        finally { loading = false }
+    }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Сообщения", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("Личные чаты, группы и каналы", color = Dim, fontSize = 13.sp)
+        Spacer(Modifier.height(12.dp))
+        when {
+            loading -> CircularProgressIndicator(color = Accent)
+            error.isNotBlank() -> Text(error, color = Color(0xFFFF7185))
+            chats.isEmpty() -> EmptyState("Пока нет чатов", "Найди пользователя через поиск, чтобы начать общение.")
+            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(chats) { chat ->
+                    val nested = chat.optJSONObject("chats") ?: chat
+                    ChatRow(nested) { onOpen(nested) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatRow(chat: JSONObject, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(48.dp).background(Soft, CircleShape), contentAlignment = Alignment.Center) {
+            Text(if (chat.optString("type") == "channel") "◈" else if (chat.optString("type") == "group") "♧" else "●", color = Accent, fontSize = 22.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(chat.optString("title").ifBlank { "Чат" }, color = Ink, fontWeight = FontWeight.SemiBold)
+            Text(chat.optString("about").ifBlank { when (chat.optString("type")) { "channel" -> "Канал"; "group" -> "Группа"; else -> "Личный чат" } }, color = Dim, fontSize = 12.sp, maxLines = 1)
+        }
+        Text("›", color = Dim, fontSize = 24.sp)
+    }
+}
+
+@Composable
+private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () -> Unit) {
+    var messages by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var draft by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    val chatId = chat.optLong("id")
+    suspend fun reload() {
+        messages = withContext(Dispatchers.IO) { BruliApi.messages(session, chatId) }
+    }
+    LaunchedEffect(chatId) {
+        try { reload(); error = "" } catch (e: Exception) { error = e.message ?: "Ошибка" }
+        loading = false
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("‹", color = Accent, fontSize = 30.sp, modifier = Modifier.clickable { onBack() }.padding(end = 12.dp))
+            Column {
+                Text(chat.optString("title").ifBlank { "Чат" }, color = Ink, fontWeight = FontWeight.Bold)
+                Text(chat.optString("type").let { if (it == "channel") "Канал" else if (it == "group") "Группа" else "Личный чат" }, color = Dim, fontSize = 11.sp)
+            }
+        }
+        if (loading) CircularProgressIndicator(color = Accent, modifier = Modifier.padding(20.dp))
+        if (error.isNotBlank()) Text(error, color = Color(0xFFFF7185), modifier = Modifier.padding(12.dp))
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            items(messages.reversed()) { msg ->
+                val mine = msg.optLong("sender") == session.internalId
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                    Column(Modifier.widthIn(max = 300.dp).background(if (mine) Mine else Panel, RoundedCornerShape(16.dp)).padding(11.dp)) {
+                        Text(msg.optString("text"), color = Ink)
+                        Text(msg.optLong("created").let { if (it > 0) java.text.SimpleDateFormat("HH:mm", java.util.Locale("ru")).format(java.util.Date(it * 1000)) else "" }, color = Dim, fontSize = 10.sp, modifier = Modifier.align(Alignment.End))
+                    }
+                }
+            }
+        }
+        if (chat.optString("type") != "channel" || chat.optLong("owner") == session.internalId) {
+            Row(Modifier.fillMaxWidth().background(Panel).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = draft, onValueChange = { draft = it }, modifier = Modifier.weight(1f),
+                    placeholder = { Text("Сообщение…", color = Dim) }, maxLines = 4,
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, unfocusedBorderColor = Soft, focusedTextColor = Ink, unfocusedTextColor = Ink)
+                )
+                TextButton(onClick = {
+                    val text = draft.trim()
+                    if (text.isNotEmpty()) scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { BruliApi.sendMessage(session, chatId, text) }
+                            draft = ""; reload()
+                        } catch (e: Exception) { error = e.message ?: "Не отправлено" }
+                    }
+                }) { Text("➤", color = Accent, fontSize = 22.sp) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchScreen(session: BgSession, onOpen: (JSONObject) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var users by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var error by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Поиск людей", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        BgField(query, { query = it }, "Имя или @username")
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = {
+            scope.launch {
+                try { users = withContext(Dispatchers.IO) { BruliApi.searchUsers(session, query.trim()) }; error = "" }
+                catch (e: Exception) { error = e.message ?: "Ошибка поиска" }
+            }
+        }, enabled = query.trim().length >= 2, colors = ButtonDefaults.buttonColors(containerColor = Accent)) { Text("Найти") }
+        if (error.isNotBlank()) Text(error, color = Color(0xFFFF7185))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(users) { user ->
+                Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(user.optString("name"), color = Ink, fontWeight = FontWeight.SemiBold)
+                        Text("@${user.optString("login")}", color = Dim, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = {
+                        scope.launch {
+                            try { onOpen(withContext(Dispatchers.IO) { BruliApi.openPrivate(session, user.optLong("id")) }) }
+                            catch (e: Exception) { error = e.message ?: "Не удалось открыть чат" }
+                        }
+                    }) { Text("Написать", color = Accent) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NftScreen(session: BgSession, refresh: Int) {
+    var mode by remember { mutableStateOf("Коллекция") }
+    var gifts by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var error by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(mode, refresh) {
+        try {
+            gifts = withContext(Dispatchers.IO) {
+                when (mode) {
+                    "Маркет" -> BruliApi.market(session)
+                    "Магазин" -> BruliApi.shop(session)
+                    else -> BruliApi.collection(session)
+                }
+            }; error = ""
+        } catch (e: Exception) { error = e.message ?: "Ошибка NFT" }
+    }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("NFT и подарки", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Коллекция", "Магазин", "Маркет").forEach { label ->
+                FilterChip(selected = mode == label, onClick = { mode = label }, label = { Text(label) })
+            }
+        }
+        if (error.isNotBlank()) Text(error, color = Color(0xFFFF7185))
+        if (gifts.isEmpty() && error.isBlank()) EmptyState("Пока пусто", "Здесь появятся твои предметы и доступные NFT.")
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(gifts) { gift ->
+                Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(58.dp).background(Soft, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                        Text("✦", color = Color(0xFFFFD36E), fontSize = 32.sp)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("${gift.optString("rarity", "Коллекционный предмет")} #${gift.optLong("serial")}", color = Ink, fontWeight = FontWeight.SemiBold)
+                        Text("Модель ${gift.optInt("model") + 1} · ${gift.optString("kind")}", color = Dim, fontSize = 12.sp)
+                    }
+                    if (mode == "Маркет") Text("${gift.optLong("price")} ✦", color = Color(0xFFFFD36E))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileScreen(session: BgSession, profile: JSONObject?, onProfile: (JSONObject?) -> Unit, onLogout: () -> Unit) {
+    var name by remember(profile) { mutableStateOf(profile?.optString("name").orEmpty()) }
+    var bio by remember(profile) { mutableStateOf(profile?.optString("bio").orEmpty()) }
+    var status by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Мой профиль", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Box(Modifier.size(86.dp).background(Accent, CircleShape), contentAlignment = Alignment.Center) {
+            Text(name.firstOrNull()?.uppercase() ?: "B", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+        }
+        Text("@${profile?.optString("login") ?: ""}", color = Dim)
+        BgField(name, { name = it }, "Имя")
+        BgField(bio, { bio = it }, "О себе")
+        Text("Баланс: ${profile?.optLong("stars", 0L) ?: 0L} Брюли", color = Color(0xFFFFD36E))
+        Button(onClick = {
+            scope.launch {
+                try {
+                    val updated = withContext(Dispatchers.IO) { BruliApi.updateProfile(session, name, bio) }
+                    onProfile(updated); status = "Профиль сохранён"
+                } catch (e: Exception) { status = e.message ?: "Ошибка сохранения" }
+            }
+        }, colors = ButtonDefaults.buttonColors(containerColor = Accent)) { Text("Сохранить профиль") }
+        if (status.isNotBlank()) Text(status, color = Dim)
+        Spacer(Modifier.weight(1f))
+        OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Text("Выйти из аккаунта", color = Ink) }
+    }
+}
+
+@Composable
+private fun AdminScreen(session: BgSession) {
+    var query by remember { mutableStateOf("") }
+    var users by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var error by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Админ-панель", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        BgField(query, { query = it }, "Поиск пользователя")
+        Button(onClick = {
+            scope.launch {
+                try { users = withContext(Dispatchers.IO) { BruliApi.adminUsers(session, query) }; error = "" }
+                catch (e: Exception) { error = e.message ?: "Нет доступа" }
+            }
+        }, colors = ButtonDefaults.buttonColors(containerColor = Accent)) { Text("Искать") }
+        if (error.isNotBlank()) Text(error, color = Color(0xFFFF7185))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(users) { user ->
+                Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                    Text("${user.optString("name")} · @${user.optString("login")}", color = Ink, fontWeight = FontWeight.Bold)
+                    Text("ID ${user.optLong("id")} · ${user.optLong("stars")} Брюли · ${user.optString("admin_role", "пользователь")}", color = Dim, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyState(title: String, subtitle: String) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 42.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("✧", color = Accent, fontSize = 40.sp)
+        Text(title, color = Ink, fontWeight = FontWeight.Bold)
+        Text(subtitle, color = Dim, fontSize = 12.sp)
+    }
+}
