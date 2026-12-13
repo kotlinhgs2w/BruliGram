@@ -7,6 +7,9 @@ on:
       - "server.py"
       - "static/**"
       - "tests/**"
+      - "supabase/**"
+      - "SUPABASE_SETUP.md"
+      - "README.md"
       - ".github/workflows/android.yml"
   workflow_dispatch:
 permissions:
