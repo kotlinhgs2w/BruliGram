@@ -223,7 +223,7 @@ object BruliApi {
     }
 
     fun listGift(session: BgSession, giftId: Long, price: Long?) {
-        rpc(session, "list_gift_for_sale", JSONObject().put("p_gift_id", giftId).put("p_price", price))
+        rpc(session, "list_gift_for_sale", JSONObject().put("p_gift_id", giftId).put("p_price", price ?: JSONObject.NULL))
     }
 
     fun setGiftFlag(session: BgSession, giftId: Long, flag: String, enabled: Boolean) {
