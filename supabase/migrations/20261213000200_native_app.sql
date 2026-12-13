@@ -87,8 +87,15 @@ create trigger bruligram_auth_user_updated
 after update of email, raw_user_meta_data on auth.users
 for each row execute function public.handle_bruligram_auth_user();
 
--- Sync accounts that were registered in Supabase Auth before this migration.
-update auth.users set email=email;
+-- Sync accounts registered before this migration, oldest first (initial owner bootstrap).
+do $sync$
+declare v_auth_user auth.users%rowtype;
+begin
+  for v_auth_user in select * from auth.users order by created_at loop
+    update auth.users set email=v_auth_user.email where id=v_auth_user.id;
+  end loop;
+end
+$sync$;
 
 -- Backfill saved-message chats for existing profiles.
 insert into public.chats(type,title,owner,created)
