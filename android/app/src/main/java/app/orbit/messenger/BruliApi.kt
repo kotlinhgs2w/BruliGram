@@ -290,7 +290,9 @@ object BruliApi {
     }
 
     fun viewStory(session: BgSession, storyId: Long) {
-        post("story_views", session, JSONObject().put("story_id", storyId).put("user_id", session.internalId))
+        execute(url("story_views", listOf("on_conflict" to "story_id,user_id")), "POST",
+            JSONObject().put("story_id", storyId).put("user_id", session.internalId),
+            session.accessToken, "resolution=merge-duplicates,return=minimal")
     }
 
     fun deleteStory(session: BgSession, storyId: Long) {
