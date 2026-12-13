@@ -13,6 +13,7 @@ import argparse
 import os
 import sqlite3
 import sys
+import uuid
 
 import psycopg
 
@@ -72,7 +73,16 @@ def main():
                             f'INSERT INTO public."{table}" ({quoted}) VALUES ({placeholders}) '
                             "ON CONFLICT DO NOTHING"
                         )
-                        cursor.executemany(statement, [tuple(row[name] for name in columns) for row in rows])
+                        payload = []
+                        for row in rows:
+                            values = []
+                            for name in columns:
+                                value = row[name]
+                                if name == "supabase_uid" and value:
+                                    value = uuid.UUID(str(value))
+                                values.append(value)
+                            payload.append(tuple(values))
+                        cursor.executemany(statement, payload)
                     print(f"{table}: copied {len(rows)} source rows")
                     if table in IDENTITY_TABLES:
                         cursor.execute(
