@@ -204,6 +204,7 @@ class App:
             if not ready or not ready["table_name"]:
                 connection.close()
                 raise RuntimeError("В Supabase нет таблиц BruliGram. Сначала примените supabase/migrations/20261213000100_bruligram_runtime.sql")
+            connection.commit()
         else:
             self.db = sqlite3.connect(self.data / "orbit.db", check_same_thread=False)
             self.db.row_factory = sqlite3.Row
