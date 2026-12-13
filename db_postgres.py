@@ -18,10 +18,13 @@ class HybridRow(dict):
 
 
 def hybrid_row(cursor):
-    if cursor.description is None:
-        return lambda values: values
-    names = [column.name for column in cursor.description]
-    return lambda values: HybridRow(names, values)
+    def make_row(values):
+        description = cursor.description
+        if description is None:
+            return values
+        names = [column.name for column in description]
+        return HybridRow(names, values)
+    return make_row
 
 
 _ID_TABLES = {
@@ -62,11 +65,12 @@ class PostgresConnection:
         self.connection = connection
 
     def __enter__(self):
-        self.connection.__enter__()
+        self._transaction = self.connection.transaction()
+        self._transaction.__enter__()
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        return self.connection.__exit__(exc_type, exc, tb)
+        return self._transaction.__exit__(exc_type, exc, tb)
 
     @staticmethod
     def _translate(sql):
