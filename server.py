@@ -586,8 +586,19 @@ class App:
                 "email": email, "password": password,
                 "data": {"name": display_name or username, "username": username}})
             auth_user = result.get("user") or {}
+            # Some Supabase Auth configurations return a created user without a
+            # session. Try signing in immediately with the same credentials so
+            # registration can finish without asking the user to toggle settings.
+            if not result.get("access_token"):
+                result = self.supabase_auth_request("token?grant_type=password", {
+                    "email": email, "password": password})
+                auth_user = result.get("user") or {}
             if not result.get("access_token") or not auth_user.get("id"):
-                raise ApiError("Supabase не выдал сессию. Отключите Confirm email в настройках Email-провайдера.", 503)
+                raise ApiError(
+                    "Пользователь создан, но Supabase не выдал сессию. "
+                    "Проверьте Authentication → Users и статус подтверждения email; "
+                    "если адрес уже зарегистрирован, используйте вход с тем же паролем.",
+                    503)
             uid = self.local_user_for_supabase(auth_user, email, display_name, username)
             return self.new_session(uid)
         login = need_str(data, "login", 32).lower()
