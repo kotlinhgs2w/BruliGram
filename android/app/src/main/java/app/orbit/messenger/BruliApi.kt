@@ -74,7 +74,27 @@ object BruliApi {
             .put("email", email)
             .put("password", password)
             .put("data", JSONObject().put("login", username).put("name", username))
-        return session(auth("signup", payload))
+        val signupResponse = auth("signup", payload)
+        // When Supabase creates the Auth user but omits a session, try a password
+        // sign-in immediately. This handles an already-created account response
+        // and avoids telling users to toggle Confirm email when it is already off.
+        if (signupResponse.optString("access_token").isBlank()) {
+            val user = signupResponse.optJSONObject("user") ?: signupResponse.takeIf { it.has("id") }
+            if (user?.optString("id").isNullOrBlank()) {
+                val detail = signupResponse.optString("msg").ifBlank { signupResponse.optString("message") }
+                throw IOException(detail.ifBlank { "Supabase не вернул данные созданного пользователя." })
+            }
+            return try {
+                signIn(email, password)
+            } catch (loginError: Exception) {
+                throw IOException(
+                    "Аккаунт создан в Supabase, но сессия не выдана и автоматический вход не прошёл. " +
+                        "Проверь Auth → Users и журналы Auth. Причина входа: ${loginError.message ?: "неизвестная ошибка"}",
+                    loginError
+                )
+            }
+        }
+        return session(signupResponse)
     }
 
     fun signIn(email: String, password: String): BgSession =
