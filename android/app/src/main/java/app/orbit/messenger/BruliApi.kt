@@ -84,14 +84,22 @@ object BruliApi {
         session(auth("token?grant_type=refresh_token", JSONObject().put("refresh_token", refreshToken)))
 
     private fun session(data: JSONObject): BgSession {
-        val token = data.optString("access_token")
-        val user = data.optJSONObject("user") ?: throw IOException("Supabase не вернул пользователя")
-        if (token.isBlank()) throw IOException("Аккаунт создан. Если подтверждение почты включено, отключи Confirm email в Supabase и войди снова.")
-        val userId = user.optString("id")
+        val token = data.optString("access_token").trim()
+        // GoTrue may return either AuthResponse { user: {...}, access_token: ... }
+        // or a flat User object when email confirmation is required.
+        val user = data.optJSONObject("user") ?: data.takeIf { it.has("id") }
+        val userId = user?.optString("id").orEmpty()
+        if (userId.isBlank()) {
+            val detail = data.optString("msg").ifBlank { data.optString("message") }
+            throw IOException(detail.ifBlank { "Supabase ответил без объекта пользователя. Проверь URL и Publishable key проекта." })
+        }
+        if (token.isBlank()) {
+            throw IOException("Supabase создал пользователя, но не выдал сессию. Отключи Authentication → Sign In / Providers → Email → Confirm email, затем войди с этим же email и паролем.")
+        }
         val temporary = BgSession(token, data.optString("refresh_token"), userId, -1L)
         val profile = profile(temporary)
         val id = profile?.optLong("id", -1L) ?: -1L
-        if (id <= 0) throw IOException("Аккаунт Auth создан, но профиль BruliGram не найден. Примени миграцию native_app и повтори вход.")
+        if (id <= 0) throw IOException("Вход в Supabase успешен, но профиль BruliGram не найден. Проверь, что обе миграции применены в этом же Supabase-проекте.")
         return temporary.copy(internalId = id)
     }
 
