@@ -17,6 +17,9 @@ private class GiftArtworkView(context: Context) : WebView(context) {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = false
         settings.allowFileAccess = true
+        // The artwork page loads its bundled gifts.js from android_asset.
+        settings.allowFileAccessFromFileURLs = true
+        settings.allowUniversalAccessFromFileURLs = false
         settings.allowContentAccess = false
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         isVerticalScrollBarEnabled = false
