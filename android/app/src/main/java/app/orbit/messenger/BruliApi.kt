@@ -114,7 +114,7 @@ object BruliApi {
             throw IOException(detail.ifBlank { "Supabase ответил без объекта пользователя. Проверь URL и Publishable key проекта." })
         }
         if (token.isBlank()) {
-            throw IOException("Supabase создал пользователя, но не выдал сессию. Отключи Authentication → Sign In / Providers → Email → Confirm email, затем войди с этим же email и паролем.")
+            throw IOException("Supabase создал пользователя, но не выдал сессию. Проверь статус аккаунта в Authentication → Users и журналы Supabase Auth. Если аккаунт уже создан, попробуй войти с тем же email и паролем.")
         }
         val temporary = BgSession(token, data.optString("refresh_token"), userId, -1L)
         val profile = profile(temporary)
