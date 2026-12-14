@@ -70,7 +70,7 @@ jobs:
           import uuid
           auth_id = uuid.UUID("11111111-2222-4333-8444-555555555555")
           c.execute(
-              "INSERT INTO auth.users(id,email,raw_user_meta_data) VALUES (%s,%s,%s)",
+              "INSERT INTO auth.users(id,email,raw_user_meta_data) VALUES (%s,%s,%s::jsonb)",
               (auth_id, "ci-bruligram@example.test", '{"login":"ci_bruligram","name":"CI BruliGram"}')
           )
           profile = c.execute(
