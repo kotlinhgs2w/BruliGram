@@ -155,6 +155,16 @@ object BruliApi {
         return result
     }
 
+    fun publicProfile(session: BgSession, userId: Long): JSONObject? {
+        if (userId <= 0) return null
+        val user = get("users", session, "id" to "eq.$userId",
+            "select" to "id,login,name,bio,avatar,verified").firstOrNull() ?: return null
+        val gifts = get("gifts", session, "owner" to "eq.$userId",
+            "hidden" to "eq.false", "select" to "*", "order" to "pinned.desc,id.desc")
+        user.put("gifts", JSONArray().apply { gifts.forEach { put(it) } })
+        return user
+    }
+
     fun chats(session: BgSession): List<JSONObject> {
         val rows = get(
             "members", session,
