@@ -447,6 +447,9 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     var actionMessage by remember { mutableStateOf<JSONObject?>(null) }
     var showMembers by remember { mutableStateOf(false) }
     var chatMembers by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var viewedProfile by remember { mutableStateOf<JSONObject?>(null) }
+    var viewedProfileAvatar by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var loadingViewedProfile by remember { mutableStateOf(false) }
     var memberQuery by remember { mutableStateOf("") }
     var editTarget by remember { mutableStateOf<JSONObject?>(null) }
     var editText by remember { mutableStateOf("") }
@@ -600,9 +603,34 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("‹", color = Accent, fontSize = 30.sp, modifier = Modifier.clickable { onBack() }.padding(end = 12.dp))
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier.weight(1f).then(
+                    if (chat.optString("type") == "private") Modifier.clickable {
+                        scope.launch {
+                            loadingViewedProfile = true
+                            try {
+                                val members = withContext(Dispatchers.IO) { BruliApi.chatMembers(session, chatId) }
+                                val peerId = members.firstOrNull { it.optLong("user_id") != session.internalId }?.optLong("user_id") ?: 0L
+                                viewedProfile = withContext(Dispatchers.IO) { BruliApi.publicProfile(session, peerId) }
+                                val avatarId = viewedProfile?.optLong("avatar") ?: 0L
+                                viewedProfileAvatar = if (avatarId > 0) {
+                                    val bytes = withContext(Dispatchers.IO) { BruliApi.downloadFile(session, avatarId) }
+                                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                } else null
+                                if (viewedProfile == null) error = "Профиль пользователя не найден"
+                            } catch (e: Exception) {
+                                error = e.message ?: "Не удалось открыть профиль"
+                            } finally { loadingViewedProfile = false }
+                        }
+                    } else Modifier
+                ),
+                verticalArrangement = Arrangement.Center
+            ) {
                 Text(chat.optString("title").ifBlank { "Чат" }, color = Ink, fontWeight = FontWeight.Bold)
-                Text(chat.optString("type").let { if (it == "channel") "Канал" else if (it == "group") "Группа" else "Личный чат" }, color = Dim, fontSize = 11.sp)
+                Text(
+                    if (loadingViewedProfile) "Загрузка профиля…" else chat.optString("type").let { if (it == "channel") "Канал" else if (it == "group") "Группа" else "Нажми, чтобы открыть профиль" },
+                    color = if (chat.optString("type") == "private") Accent else Dim, fontSize = 11.sp
+                )
             }
             if (chat.optString("type") == "group" || chat.optString("type") == "channel") {
                 TextButton(onClick = {
@@ -714,6 +742,63 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
                 }
             }
         }
+    }
+    if (viewedProfile != null) {
+        val person = viewedProfile!!
+        val gifts = person.optJSONArray("gifts") ?: JSONArray()
+        AlertDialog(
+            onDismissRequest = { viewedProfile = null; viewedProfileAvatar = null },
+            title = { Text("Профиль пользователя") },
+            text = {
+                Column(Modifier.heightIn(max = 540.dp)) {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        item {
+                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(92.dp).background(Accent, CircleShape).clip(CircleShape), contentAlignment = Alignment.Center) {
+                                    if (viewedProfileAvatar != null) Image(viewedProfileAvatar!!, contentDescription = "Аватар пользователя",
+                                        modifier = Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+                                    else Text(person.optString("name").firstOrNull()?.uppercase() ?: "B",
+                                        color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Text(person.optString("name").ifBlank { "Пользователь" }, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                Text("@${person.optString("login")}", color = Accent, fontSize = 13.sp)
+                                if (person.optBoolean("verified")) Text("✓ Подтверждённый профиль", color = Color(0xFF76D6A5), fontSize = 11.sp)
+                            }
+                        }
+                        item {
+                            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text("О себе", color = Dim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(person.optString("bio").ifBlank { "Пользователь пока ничего не рассказал о себе." }, color = Ink)
+                            }
+                        }
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("NFT-подарки", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Spacer(Modifier.weight(1f))
+                                Text(gifts.length().toString(), color = Dim, fontSize = 12.sp)
+                            }
+                        }
+                        if (gifts.length() == 0) item {
+                            Text("У пользователя пока нет открытых NFT-подарков.", color = Dim, fontSize = 12.sp)
+                        } else items(gifts.length()) { index ->
+                            val gift = gifts.optJSONObject(index)
+                            if (gift != null) Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(9.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                GiftArtwork(gift, Modifier.size(112.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(gift.optString("kind").replace('_', ' ').ifBlank { "NFT-подарок" }, color = Ink, fontWeight = FontWeight.SemiBold)
+                                    Text(gift.optString("rarity").ifBlank { "Коллекционный предмет" }, color = Color(0xFFFFD36E), fontSize = 11.sp)
+                                    if (gift.optLong("serial") > 0) Text("#${gift.optLong("serial")}", color = Dim, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { viewedProfile = null; viewedProfileAvatar = null }) { Text("Закрыть") } }
+        )
     }
     if (showMembers) {
         val canManage = chat.optLong("owner") == session.internalId || chat.optString("_role") in listOf("owner","admin")
