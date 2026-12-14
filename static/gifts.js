@@ -254,3 +254,4 @@ const GiftArt = (() => {
 
   return { render, sticker, MODELS, BACKDROPS, SYMBOLS, stickerCount: FACES.length };
 })();
+window.GiftArt = GiftArt;
