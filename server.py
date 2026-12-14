@@ -227,6 +227,15 @@ class App:
         self.supabase_service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
         if self.postgres_enabled and not self.supabase_auth_enabled:
             raise RuntimeError("Для PostgreSQL-режима задайте SUPABASE_URL и SUPABASE_PUBLISHABLE_KEY")
+        # Never silently keep BruliGram application data in ephemeral SQLite
+        # while Supabase Auth is enabled. Browser and Android clients must use
+        # the same durable PostgreSQL records for users, chats, NFTs and sessions.
+        if self.supabase_auth_enabled and not self.postgres_enabled:
+            raise RuntimeError(
+                "Supabase Auth настроен, но SUPABASE_DB_URL не задан. "
+                "Добавьте строку подключения PostgreSQL из Supabase → Project Settings → Database. "
+                "Без неё данные веб-версии сохранялись бы в локальный SQLite и расходились бы с Android."
+            )
         if self.postgres_enabled and not self.supabase_service_key:
             raise RuntimeError("Для постоянного хранения медиа задайте SUPABASE_SERVICE_ROLE_KEY в секретах backend-хостинга")
         if not self.postgres_enabled:
@@ -584,7 +593,9 @@ class App:
             display_name = need_str(data, "name", 64, 0, "")
             result = self.supabase_auth_request("signup", {
                 "email": email, "password": password,
-                "data": {"name": display_name or username, "username": username}})
+                # Keep both metadata keys during the transition: current SQL
+                # triggers use login; older browser builds used username.
+                "data": {"name": display_name or username, "login": username, "username": username}})
             auth_user = result.get("user") or {}
             # Some Supabase Auth configurations return a created user without a
             # session. Try signing in immediately with the same credentials so
