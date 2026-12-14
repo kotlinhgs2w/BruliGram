@@ -547,6 +547,34 @@ class App:
         except (urllib.error.URLError, TimeoutError):
             raise ApiError("Не удалось связаться с Supabase. Проверьте подключение и настройки проекта.", 503)
 
+    def supabase_admin_confirm_email(self, auth_user_id):
+        """Confirm a newly-created email account server-side without exposing the service key."""
+        if not self.supabase_service_key:
+            raise ApiError("На сервере не настроен ключ Supabase Admin", 503)
+        from urllib.parse import quote
+        request = urllib.request.Request(
+            self.supabase_url + "/auth/v1/admin/users/" + quote(str(auth_user_id), safe=""),
+            data=json.dumps({"email_confirm": True}).encode("utf-8"),
+            headers={
+                "apikey": self.supabase_service_key,
+                "Authorization": "Bearer " + self.supabase_service_key,
+                "Content-Type": "application/json",
+            },
+            method="PUT",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            try:
+                error = json.loads(exc.read().decode("utf-8"))
+                detail = error.get("msg") or error.get("message") or error.get("error_description")
+            except (ValueError, UnicodeDecodeError):
+                detail = None
+            raise ApiError("Не удалось подтвердить email в Supabase: " + str(detail or exc.code)[:180], 503)
+        except (urllib.error.URLError, TimeoutError):
+            raise ApiError("Не удалось связаться с Supabase для подтверждения аккаунта", 503)
+
     def local_user_for_supabase(self, auth_user, email, display_name="", username=""):
         auth_id = auth_user.get("id")
         if not auth_id:
@@ -601,6 +629,12 @@ class App:
             # session. Try signing in immediately with the same credentials so
             # registration can finish without asking the user to toggle settings.
             if not result.get("access_token"):
+                # When email confirmations are enabled in the Supabase project,
+                # a normal signup creates the account but withholds the session.
+                # This server-only Admin API call honours BruliGram's no-email-
+                # verification signup flow; the service-role key never reaches clients.
+                if auth_user.get("id"):
+                    self.supabase_admin_confirm_email(auth_user["id"])
                 result = self.supabase_auth_request("token?grant_type=password", {
                     "email": email, "password": password})
                 auth_user = result.get("user") or {}
