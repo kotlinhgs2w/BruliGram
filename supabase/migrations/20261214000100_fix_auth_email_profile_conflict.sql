@@ -38,7 +38,9 @@ begin
       v_login := 'user_' || substr(replace(new.id::text, '-', ''), 1, 12);
     end if;
 
-    if exists (select 1 from public.users where login = v_login and supabase_uid is distinct from new.id) then
+    if exists (select 1 from public.users where login = v_login and supabase_uid is distinct from new.id)
+       or exists (select 1 from public.chats where username = v_login)
+       or exists (select 1 from public.names where value = v_login) then
       if tg_op='INSERT' and new.raw_user_meta_data ? 'login' then
         raise exception 'Этот username уже занят';
       end if;
