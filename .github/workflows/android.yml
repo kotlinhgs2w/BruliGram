@@ -64,6 +64,29 @@ jobs:
           c.execute("CREATE FUNCTION storage.foldername(object_name text) RETURNS text[] LANGUAGE sql IMMUTABLE AS 'SELECT string_to_array(object_name, ''/'')'")
           c.execute(open("supabase/migrations/20261213000100_bruligram_runtime.sql", encoding="utf-8").read())
           c.execute(open("supabase/migrations/20261213000200_native_app.sql", encoding="utf-8").read())
+          c.execute(open("supabase/migrations/20261214000100_fix_auth_email_profile_conflict.sql", encoding="utf-8").read())
+          # Exercise the real Auth trigger path: metadata username, linked profile,
+          # Owner bootstrap and Saved chat must all be created in one transaction.
+          import uuid
+          auth_id = uuid.UUID("11111111-2222-4333-8444-555555555555")
+          c.execute(
+              "INSERT INTO auth.users(id,email,raw_user_meta_data) VALUES (%s,%s,%s)",
+              (auth_id, "ci-bruligram@example.test", '{"login":"ci_bruligram","name":"CI BruliGram"}')
+          )
+          profile = c.execute(
+              "SELECT id,login,supabase_uid FROM public.users WHERE supabase_uid=%s",
+              (auth_id,)
+          ).fetchone()
+          assert profile and profile[1] == "ci_bruligram", profile
+          assert c.execute(
+              "SELECT 1 FROM public.admin_roles WHERE user_id=%s AND role='owner'",
+              (profile[0],)
+          ).fetchone()
+          assert c.execute(
+              "SELECT 1 FROM public.chats c JOIN public.members m ON m.chat_id=c.id "
+              "WHERE c.type='saved' AND c.owner=%s AND m.user_id=%s",
+              (profile[0], profile[0])
+          ).fetchone()
           c.commit()
           c.close()
           PY
