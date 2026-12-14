@@ -616,7 +616,7 @@ private fun ConversationScreen(session: BgSession, chat: JSONObject, onBack: () 
         if (loading) CircularProgressIndicator(color = Accent, modifier = Modifier.padding(20.dp))
         if (error.isNotBlank()) Text(error, color = Color(0xFFFF7185), modifier = Modifier.padding(12.dp))
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            items(messages.reversed()) { msg ->
+            items(messages) { msg ->
                 val mine = msg.optLong("sender") == session.internalId
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                     Column(Modifier.widthIn(max = 300.dp).background(if (mine) Mine else Panel, RoundedCornerShape(16.dp)).padding(11.dp)) {
